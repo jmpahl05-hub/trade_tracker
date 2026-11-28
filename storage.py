@@ -24,8 +24,15 @@ SHOTS = ROOT / "static" / "screenshots"   # served at /app/static/screenshots/<f
 FILES = {"live": "trades.csv", "backtest": "backtests.csv"}
 
 
+DEFAULT_SETTINGS = {"weights": {"rejection": 25, "liquidity": 35, "vshape": 40}, "tf_credit": {"5m": 0.6, "15m": 0.7, "1H": 0.8, "4H": 0.9, "Daily": 1, "Weekly": 1}, "type_bonus": {"FVG rejection": 0, "Data high/low sweep in FVG": 0.2}, "pool_credit": {"Data high/low": 0.8, "Equal highs/lows": 0.65, "Relative equal highs/lows": 0.5, "Untapped FVG": 0.35}, "stack_bonus": 0.1, "sessions": ["Asia", "London", "NY AM", "NY PM"], "grades": [[0.0, "F"], [40.0, "D"], [55.0, "C"], [70.0, "B"], [85.0, "A"], [95.0, "A+"]], "be_band": 0.1, "instruments": ["ES", "MES", "MNQ", "NQ"]}
+
+
 def load_settings() -> dict:
-    return json.loads((DATA / "settings.json").read_text())
+    """Read data/settings.json; fall back to the built-in defaults if it is missing."""
+    p = DATA / "settings.json"
+    if p.exists():
+        return json.loads(p.read_text())
+    return json.loads(json.dumps(DEFAULT_SETTINGS))
 
 
 def load_log(kind: str) -> pd.DataFrame:
@@ -90,6 +97,7 @@ def save_log(kind: str, df: pd.DataFrame) -> str:
 
 
 def save_settings(S: dict) -> str:
+    DATA.mkdir(exist_ok=True)
     (DATA / "settings.json").write_text(json.dumps(S, indent=2))
     if github_enabled():
         try:
