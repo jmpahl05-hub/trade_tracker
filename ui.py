@@ -11,8 +11,7 @@ CSS = """
 <style>
 #MainMenu, footer, [data-testid="stSidebar"], [data-testid="collapsedControl"],
 [data-testid="stSidebarCollapsedControl"] {display:none !important;}
-header[data-testid="stHeader"] {height:0; background:transparent;}
-.block-container {padding:0.8rem 1.2rem 1rem 1.2rem; max-width:1500px;}
+.block-container {padding:4.2rem 1.2rem 1rem 1.2rem; max-width:1500px;}
 h1,h2,h3 {letter-spacing:.2px;}
 .brand {font-weight:700; font-size:1.15rem; color:#e2e8f0; white-space:nowrap; padding-top:.35rem;}
 .brand span {color:#3b82f6;}
@@ -48,7 +47,7 @@ a.shot {color:#60a5fa; text-decoration:none; font-weight:600; margin-right:.4rem
 a.shot:hover {text-decoration:underline;}
 @media (max-width: 900px) {
   .kpis {grid-template-columns:repeat(3,1fr);}
-  .block-container {padding:.6rem .6rem 1rem .6rem;}
+  .block-container {padding:4rem .6rem 1rem .6rem;}
   .kpi .v {font-size:1.2rem;}
   table.t {font-size:.74rem;}
 }
