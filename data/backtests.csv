@@ -1,0 +1,2 @@
+Date,Session,Instrument,Direction,RejTF,RejType,LRLR,DataHL,EqualHL,RelEqHL,UntappedFVG,UntappedTF,VShape,IntendedRR,MovedBE,BETime,ResultR,Screenshot,Notes
+2026-06-09,NY AM,NQ,Short,Daily,FVG rejection,Yes,Yes,No,No,No,,Yes,1.77,Yes,,0,backtest_4_1.png,"Backtest. Daily FVG delivery, 1m IFVG, AMD + LRLR, target data low. BE at swing low; result BE."
