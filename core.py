@@ -173,3 +173,124 @@ def history(d: pd.DataFrame) -> pd.DataFrame:
     t["Drawdown from peak (R)"] = t["Cumulative R"] - np.maximum(0, t["Cumulative R"].cummax())
     return t[["#", "Date", "Session", "Instrument", "Direction", "Grade", "Outcome", "ResultR",
               "Cumulative R", "Running win rate (excl. BE)", "Running avg R", "Drawdown from peak (R)"]]
+
+
+# ---------------------------------------------------------------- trade review ("coach")
+def coach(d: pd.DataFrame, n: int, S: dict) -> dict:
+    """Rule-based review of one trade using the Grading Key. Returns score parts + feedback lists."""
+    r = d[d["#"] == n].iloc[0]
+    w = S["weights"]
+    pool_names = list(POOL_COLS.values())
+    pool_credit = dict(zip(POOL_COLS, S["pool_credit"].values()))
+    flags = {c: str(r[c]).strip().lower() == "yes" for c in POOL_COLS}
+    present = [POOL_COLS[c] for c, on in flags.items() if on]
+    P = int(r["Pools"])
+    best = max([pool_credit[c] for c, on in flags.items() if on] + [0])
+    tf_cr = S["tf_credit"].get(r["RejTF"], 0)
+    tb = S["type_bonus"].get(r["RejType"], 0)
+    stack = S["stack_bonus"]
+    v_yes = str(r["VShape"]).strip().lower() == "yes"
+    lrlr = str(r["LRLR"]).strip().lower() == "yes"
+    valid = r["Valid"] == "Yes"
+    R, rr = r["ResultR"], r["IntendedRR"]
+    outcome = r["Outcome"]
+    be_moved = str(r["MovedBE"]).strip().lower() == "yes"
+
+    rej_pts = w["rejection"] * min(1, tf_cr + tb)
+    liq_pts = w["liquidity"] * min(1, best + stack * max(0, P - 1))
+    v_pts = w["vshape"] if v_yes else 0
+    parts = [("Rejection area", rej_pts, w["rejection"]), ("Liquidity target", liq_pts, w["liquidity"]),
+             ("V-shape entry", v_pts, w["vshape"])]
+
+    right, wrong, tips = [], [], []
+    # --- rules / validity
+    if lrlr:
+        right.append("Traded with good structure (LRLR present): the main rule for a valid setup.")
+    else:
+        wrong.append("No LRLR. Trading without clean structure breaks your validity rule, so this trade is not gradable.")
+    if P >= 1:
+        right.append(f"Had {P} liquidity pool{'s' if P > 1 else ''} at the target ({', '.join(present)}).")
+    else:
+        wrong.append("No liquidity pool marked at the target. Without a pool you have nothing to aim at, which makes the trade invalid.")
+    # --- scoring components
+    if v_yes:
+        right.append(f"V-shape entry: your most heavily weighted criterion ({w['vshape']:g} pts). Keep waiting for this.")
+    else:
+        wrong.append(f"No V-shape entry. That left {w['vshape']:g} points on the table, the biggest single criterion in your grading.")
+    if r["RejTF"] in S["tf_credit"]:
+        if tf_cr >= 0.9:
+            right.append(f"Rejected from a {r['RejTF']} FVG: higher-timeframe rejection carries more weight.")
+        elif tf_cr <= 0.7:
+            wrong.append(f"Rejection came from a {r['RejTF']} FVG, which earns only {tf_cr:.0%} credit in your grading key. A higher-timeframe FVG is the stronger area to reject from.")
+    if "sweep" in str(r["RejType"]).lower():
+        right.append("Rejection included a data high/low sweep in the FVG, which adds a bonus.")
+    if best >= 0.8:
+        right.append("Targeted a data high/low, your top-ranked liquidity pool.")
+    elif 0 < best <= 0.5:
+        wrong.append("Target pool is low-ranked (relative equal highs/lows or untapped FVG only). A data or equal high/low is a stronger magnet.")
+    if P >= 3:
+        right.append(f"Stacked {P} pools at the target, which lifts the liquidity score toward its cap.")
+    elif P == 1:
+        tips.append("Only one pool at the target. Look for setups where two or more pools line up at the same level.")
+
+    # --- execution / management
+    if pd.notna(R):
+        if outcome == "Win":
+            cap = R / rr if pd.notna(rr) and rr > 0 else np.nan
+            if pd.notna(cap) and cap >= 0.9:
+                right.append(f"Captured {R:+.2f}R, close to the {rr:.2f}R you planned.")
+            elif pd.notna(cap):
+                wrong.append(f"Banked {R:+.2f}R against a planned {rr:.2f}R ({cap:.0%} of the plan). Check whether the exit followed your plan or was early.")
+            if not valid:
+                wrong.append("This was a winner on an invalid setup. It's the riskiest kind, because it rewards breaking the rules.")
+        elif outcome == "Loss":
+            if valid and (r["Score"] or 0) >= 70:
+                right.append("Stuck to the process: a valid, well-graded setup. A full loss here is within normal variance.")
+            elif valid:
+                wrong.append("Lower-graded setup that lost. Lower grades should be taken less often or skipped.")
+            if not be_moved:
+                tips.append("Did not move to break-even. If price offered a clear swing in your favor first, review your BE rule.")
+        else:  # BE
+            if be_moved:
+                tips.append("Stopped out at break-even. Review the chart: did price reach the target afterwards? If it did, your BE placement may be too tight.")
+            if not valid:
+                right.append("Break-even on an invalid setup: you kept the damage small.")
+        if be_moved and outcome == "Win":
+            right.append("Moved to break-even and still captured the winner, so you managed risk without cutting the trade short.")
+    if not valid and pd.notna(R) and outcome == "Loss":
+        wrong.append("Loss on an invalid setup: a rule break, not a market loss. Count it as a discipline miss.")
+
+    # --- what would raise the score
+    if valid:
+        gains = []
+        if not v_yes:
+            gains.append((w["vshape"], f"Waiting for a V-shape entry would have added about +{w['vshape']:g} points."))
+        top_tf = max(S["tf_credit"].values())
+        g_tf = w["rejection"] * (min(1, top_tf + tb) - min(1, tf_cr + tb))
+        if g_tf > 0:
+            tops = [k for k, v in S["tf_credit"].items() if v == top_tf]
+            gains.append((g_tf, f"A {'/'.join(tops)} rejection FVG would have added about +{g_tf:.1f} points."))
+        g_pool = w["liquidity"] * (min(1, 0.8 + stack * max(0, P - 1)) - min(1, best + stack * max(0, P - 1))) if best < 0.8 else 0
+        if g_pool > 0:
+            gains.append((g_pool, f"Targeting a data high/low instead would have added about +{g_pool:.1f} points."))
+        if P < 4:
+            g_st = w["liquidity"] * (min(1, best + stack * P) - min(1, best + stack * max(0, P - 1)))
+            if g_st > 0:
+                gains.append((g_st, f"One more pool stacked at the target would have added about +{g_st:.1f} points."))
+        for _, t in sorted(gains, reverse=True)[:3]:
+            tips.append(t)
+
+    # --- your own numbers for context (small samples flagged)
+    v = d[(d["Valid"] == "Yes") & d["ResultR"].notna()]
+    if valid and r["Grade"] in set(v["Grade"]):
+        g = v[v["Grade"] == r["Grade"]]
+        note = " (small sample)" if len(g) < 10 else ""
+        tips.append(f"Your {r['Grade']} setups so far: {len(g)} trades, avg {g['ResultR'].mean():+.2f}R{note}.")
+    other = "No" if v_yes else "Yes"
+    a, b = v[v["VShape"] == ("Yes" if v_yes else "No")], v[v["VShape"] == other]
+    if len(a) >= 3 and len(b) >= 3:
+        tips.append(f"V-shape {'Yes' if v_yes else 'No'}: avg {a['ResultR'].mean():+.2f}R over {len(a)} trades; "
+                    f"V-shape {other}: avg {b['ResultR'].mean():+.2f}R over {len(b)}. Small samples, so treat as a hint.")
+
+    return {"n": int(n), "valid": valid, "score": r["Score"], "grade": r["Grade"], "outcome": outcome, "R": R,
+            "parts": parts, "right": right, "wrong": wrong, "tips": tips}

@@ -43,6 +43,20 @@ table.t td.notes {max-width:260px; overflow:hidden; text-overflow:ellipsis; colo
 .p-be {background:rgba(245,158,11,.16); color:#f59e0b;} .p-nv {background:rgba(139,155,180,.16); color:#8b9bb4;}
 .p-a {background:rgba(34,197,94,.16); color:#22c55e;} .p-b {background:rgba(59,130,246,.18); color:#60a5fa;}
 .p-c {background:rgba(245,158,11,.16); color:#f59e0b;} .p-d {background:rgba(239,68,68,.16); color:#ef4444;}
+.rv {background:#101828; border:1px solid #1f2a44; border-radius:10px; padding:.6rem .8rem;}
+.rv-h {display:flex; align-items:center; gap:.9rem; margin-bottom:.4rem;}
+.rv-s {font-size:1.35rem; font-weight:700;}
+.bar-row {display:flex; align-items:center; gap:.5rem; margin:.15rem 0; font-size:.74rem;}
+.bar-l {width:105px; color:#8b9bb4;} .bar-v {width:62px; text-align:right; color:#8b9bb4;}
+.bar {flex:1; height:7px; background:#1f2a44; border-radius:4px; overflow:hidden;} .bar > div {height:100%;}
+.rv-b {margin-top:.5rem; padding:.35rem .6rem; border-radius:8px; border-left:3px solid;}
+.rv-b ul {margin:.15rem 0 0 1rem; padding:0; font-size:.8rem; line-height:1.35;} .rv-b li {margin:.15rem 0;}
+.rv-t {font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:.7px;}
+.rv-b.ok {background:rgba(34,197,94,.08); border-color:#22c55e;} .rv-b.ok .rv-t {color:#22c55e;}
+.rv-b.bad {background:rgba(239,68,68,.08); border-color:#ef4444;} .rv-b.bad .rv-t {color:#ef4444;}
+.rv-b.tip {background:rgba(59,130,246,.09); border-color:#3b82f6;} .rv-b.tip .rv-t {color:#60a5fa;}
+table.t tr.sel td {background:#1b2a4a;}
+a.pick {text-decoration:none; font-size:1rem;} a.pick:hover {filter:brightness(1.4);}
 a.shot {color:#60a5fa; text-decoration:none; font-weight:600; margin-right:.4rem;}
 a.shot:hover {text-decoration:underline;}
 @media (max-width: 900px) {
@@ -156,3 +170,30 @@ def bar_chart(df, x, y, height=190):
         color=alt.condition(alt.datum.value >= 0, alt.value(GREEN), alt.value(RED)),
         tooltip=["label", "value"])
     st.altair_chart(chart.properties(height=height), use_container_width=True)
+
+
+def review(card):
+    """Render the coach() result."""
+    gp = grade_pill(card["grade"])
+    score = "n/a" if pd.isna(card["score"]) else f'{card["score"]:.1f}<span class="mut"> / 100</span>'
+    head = (f'<div class="rv-h"><div>{gp}</div><div class="rv-s">{score}</div><div>{outcome_pill(card["outcome"])}</div>'
+            f'<div>{signed(card["R"])}<span class="mut"> R</span></div></div>')
+    bars = ""
+    if card["valid"]:
+        for name, got, mx in card["parts"]:
+            pctw = 0 if not mx else max(0, min(100, got / mx * 100))
+            col = GREEN if pctw >= 75 else (AMBER if pctw >= 40 else RED)
+            bars += (f'<div class="bar-row"><span class="bar-l">{esc(name)}</span><div class="bar"><div style="width:{pctw:.0f}%;background:{col}"></div></div>'
+                     f'<span class="bar-v">{got:.1f}/{mx:g}</span></div>')
+    else:
+        bars = '<div class="mut" style="font-size:.78rem;margin:.3rem 0">Invalid setup, so it has no score. See what broke the rules below.</div>'
+
+    def block(title, cls, items):
+        if not items:
+            return ""
+        li = "".join(f"<li>{esc(t)}</li>" for t in items)
+        return f'<div class="rv-b {cls}"><div class="rv-t">{title}</div><ul>{li}</ul></div>'
+
+    body = (block("✅ What you did right", "ok", card["right"]) + block("⚠️ What needs work", "bad", card["wrong"]) +
+            block("💡 Pointers", "tip", card["tips"]))
+    st.markdown(f'<div class="rv">{head}{bars}{body}</div>', unsafe_allow_html=True)
