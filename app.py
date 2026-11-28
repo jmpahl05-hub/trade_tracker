@@ -104,7 +104,7 @@ def dashboard(kind):
     with right:
         st.subheader("Total R by grade (valid setups)")
         g = core.breakdown(d, "Grade", [x[1] for x in sorted(S["grades"], reverse=True)])
-        st.bar_chart(g.set_index("")["Total R"])
+        st.bar_chart(g.set_index("Group")["Total R"])
 
     sections = [
         ("By grade (valid setups)", "Grade", [x[1] for x in sorted(S["grades"], reverse=True)]),
@@ -119,7 +119,7 @@ def dashboard(kind):
     for title, key, labels in sections:
         st.subheader(title)
         t = core.breakdown(d, key, labels)
-        t.columns = [title.split(" (")[0].replace("By ", "").capitalize() if c == "" else c for c in t.columns]
+        t = t.rename(columns={"Group": title.split(" (")[0].replace("By ", "").capitalize()})
         show(t)
     st.caption("Small samples are noisy. Treat these splits as meaningful only after a few dozen trades per bucket.")
 
