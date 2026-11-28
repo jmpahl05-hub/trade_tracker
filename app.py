@@ -14,7 +14,6 @@ st.set_page_config(page_title="IFVG Journal", page_icon="📈", layout="wide",
 ui.inject()
 
 YESNO = ["Yes", "No"]
-SHOT_URL = "/app/static/screenshots/"
 
 
 def computed(kind):
@@ -147,12 +146,48 @@ def history_page():
 
 
 # ------------------------------------------------------------------ logs
-def shot_links(files):
-    fs = [f for f in str(files).split(";") if f]
-    if not fs:
-        return '<span class="mut">–</span>'
-    return "".join(f'<a class="shot" href="{SHOT_URL}{ui.esc(f)}" target="_blank" rel="noopener">📷{i + 1 if len(fs) > 1 else ""}</a>'
-                   for i, f in enumerate(fs))
+def shot_files(cell):
+    return [f for f in str(cell).split(";") if f]
+
+
+def shot_badge(cell):
+    n = len(shot_files(cell))
+    return '<span class="mut">–</span>' if n == 0 else f'<span title="{n} chart(s)">📷{n if n > 1 else ""}</span>'
+
+
+@st.dialog("Trade chart", width="large")
+def chart_dialog(files, title):
+    st.caption(title)
+    for f in files:
+        st.image((storage.SHOTS / f).read_bytes(), use_container_width=True)
+
+
+def chart_viewer(kind, d, raw):
+    ui.section("Chart")
+    have = [int(r["#"]) for i, r in d.iterrows() if shot_files(raw.loc[i, "Screenshot"])]
+    if not have:
+        st.info("No charts attached yet. Turn on Edit mode to attach one.")
+        return
+
+    def label(n):
+        r = d[d["#"] == n].iloc[0]
+        dt_ = r["Date"].strftime("%b %d") if pd.notna(r["Date"]) else ""
+        res = "" if pd.isna(r["ResultR"]) else f' · {r["ResultR"]:+.2f}R'
+        return f"#{n} · {dt_} · {r['Direction']}{res}"
+
+    n = st.selectbox("Trade", have, index=len(have) - 1, format_func=label,
+                     key=f"viewer_{kind}", label_visibility="collapsed")
+    files = shot_files(raw.iloc[n - 1]["Screenshot"])
+    shown = []
+    for f in files:
+        p = storage.SHOTS / f
+        if p.exists():
+            st.image(p.read_bytes(), use_container_width=True)
+            shown.append(f)
+        else:
+            st.warning(f"{f} is missing from static/screenshots/.")
+    if shown and st.button("🔍 Enlarge", key=f"enlarge_{kind}"):
+        chart_dialog(shown, label(n))
 
 
 def log_view(d, raw):
@@ -163,7 +198,7 @@ def log_view(d, raw):
                      ui.esc(r["Instrument"]), ui.direction(r["Direction"]), ui.esc(r["Session"]),
                      ui.esc(r["RejTF"]), "✓" if str(r["VShape"]) == "Yes" else '<span class="mut">–</span>',
                      f'{int(r["Pools"])}', ui.num(r["Score"], "{:.0f}"), ui.grade_pill(r["Grade"]),
-                     ui.outcome_pill(r["Outcome"]), ui.signed(r["ResultR"]), shot_links(raw.loc[i, "Screenshot"]),
+                     ui.outcome_pill(r["Outcome"]), ui.signed(r["ResultR"]), shot_badge(raw.loc[i, "Screenshot"]),
                      f'<span title="{ui.esc(notes)}">{ui.esc(notes[:70])}{"…" if len(notes) > 70 else ""}</span>'])
     ui.table(["#", "Date", "Inst", "Dir", "Session", "TF", "V", "Pools", "Score", "Grade", "Result", "R", "Chart", "Notes"],
              rows, scroll=True, left=("Date", "Inst", "Dir", "Session", "TF", "Notes"))
@@ -247,7 +282,7 @@ def log_editor(kind, d, S, raw):
     c1, c2 = st.columns([1, 4])
     n = c1.selectbox("Trade #", d["#"].tolist(), key=f"shot_pick_{kind}")
     files = [f for f in str(raw.iloc[n - 1]["Screenshot"]).split(";") if f]
-    c2.markdown("Current: " + shot_links(";".join(files)), unsafe_allow_html=True)
+    c2.caption("Current: " + (", ".join(files) if files else "none"))
     ups = st.file_uploader("Add screenshot(s)", type=["png", "jpg", "jpeg"],
                            accept_multiple_files=True, key=f"up_{kind}_{n}")
     if ups and st.button("Attach", key=f"attach_{kind}"):
@@ -270,8 +305,12 @@ def log_page(kind):
         if d.empty:
             st.info("No trades yet. Add your first one below.")
         else:
-            log_view(d, raw)
-            st.caption("Tap 📷 to open the chart in a new tab.")
+            left, right = st.columns([7, 5], gap="medium")
+            with left:
+                log_view(d, raw)
+                st.caption("📷 = chart attached. Pick a trade in the Chart panel to view it.")
+            with right:
+                chart_viewer(kind, d, raw)
     with st.expander("➕ Add a trade"):
         add_form(kind, S, raw)
 
