@@ -126,7 +126,7 @@ def breakdown(d: pd.DataFrame, key, labels) -> pd.DataFrame:
         else:
             g = v[v[key].astype(str) == str(lab)]
         w, l = (g["Outcome"] == "Win").sum(), (g["Outcome"] == "Loss").sum()
-        rows.append({"": lab, "Trades": len(g), "Wins": w,
+        rows.append({"Group": lab, "Trades": len(g), "Wins": w,
                      "Win rate (excl. BE)": w / (w + l) if w + l else np.nan,
                      "Avg R": g["ResultR"].sum() / len(g) if len(g) else np.nan,
                      "Total R": g["ResultR"].sum(), "Break-evens": (g["Outcome"] == "BE").sum()})
