@@ -17,15 +17,6 @@ h1,h2,h3 {letter-spacing:.2px;}
 .brand {font-weight:700; font-size:1.15rem; color:#e2e8f0; white-space:nowrap; padding-top:.35rem;}
 .brand span {color:#3b82f6;}
 .sync {font-size:.72rem; color:#8b9bb4; text-align:right; padding-top:.55rem; white-space:nowrap;}
-/* top navigation pills */
-div[role="radiogroup"] {flex-wrap:wrap; gap:.3rem; }
-div[role="radiogroup"] > label {background:#131c2e; border:1px solid #1f2a44; border-radius:8px;
-  padding:.3rem .85rem; margin:0; cursor:pointer; transition:all .15s;}
-div[role="radiogroup"] > label:hover {border-color:#3b82f6;}
-div[role="radiogroup"] > label > div:first-child {display:none;}
-div[role="radiogroup"] > label p {font-size:.85rem; font-weight:600; color:#8b9bb4;}
-div[role="radiogroup"] > label:has(input:checked) {background:#3b82f6; border-color:#3b82f6;}
-div[role="radiogroup"] > label:has(input:checked) p {color:#fff;}
 .sec {font-size:.72rem; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#8b9bb4;
   margin:.55rem 0 .3rem 0;}
 /* KPI cards */
