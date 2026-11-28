@@ -14,7 +14,6 @@ st.set_page_config(page_title="IFVG Journal", page_icon="📈", layout="wide",
 ui.inject()
 
 YESNO = ["Yes", "No"]
-PAGES = ["Dashboard", "Trade Log", "Monthly", "History", "Backtest", "Backtest Log", "Settings"]
 SHOT_URL = "/app/static/screenshots/"
 
 
@@ -328,25 +327,16 @@ def settings_page():
         st.rerun()
 
 
-# ------------------------------------------------------------------ router (top navigation)
-hc1, hc2, hc3 = st.columns([1.3, 7, 1.7], vertical_alignment="center")
-hc1.markdown('<div class="brand">📈 IFVG <span>Journal</span></div>', unsafe_allow_html=True)
-with hc2:
-    if "page" not in st.session_state:
-        st.session_state["page"] = PAGES[0]
-    if hasattr(st, "pills"):
-        _p = st.pills("Navigation", PAGES, selection_mode="single", default=st.session_state["page"],
-                      label_visibility="collapsed", key="nav_pills")
-        if _p:  # clicking the active pill deselects it; keep the current page in that case
-            st.session_state["page"] = _p
-    else:
-        st.session_state["page"] = st.radio("Navigation", PAGES, horizontal=True, label_visibility="collapsed",
-                                            index=PAGES.index(st.session_state["page"]))
-    page = st.session_state["page"]
-hc3.markdown(f'<div class="sync">Sync: {"✅ GitHub" if storage.github_enabled() else "⚠️ local only"}</div>',
-             unsafe_allow_html=True)
-
-{"Dashboard": lambda: dashboard("live"), "Trade Log": lambda: log_page("live"),
- "Monthly": monthly_page, "History": history_page,
- "Backtest": lambda: dashboard("backtest"), "Backtest Log": lambda: log_page("backtest"),
- "Settings": settings_page}[page]()
+# ------------------------------------------------------------------ router (native top navigation)
+pages = [
+    st.Page(lambda: dashboard("live"), title="Dashboard", icon="📊", url_path="dashboard", default=True),
+    st.Page(lambda: log_page("live"), title="Trade Log", icon="📒", url_path="trade-log"),
+    st.Page(monthly_page, title="Monthly", icon="🗓️", url_path="monthly"),
+    st.Page(history_page, title="History", icon="📈", url_path="history"),
+    st.Page(lambda: dashboard("backtest"), title="Backtest", icon="🧪", url_path="backtest"),
+    st.Page(lambda: log_page("backtest"), title="Backtest Log", icon="📓", url_path="backtest-log"),
+    st.Page(settings_page, title="Settings", icon="⚙️", url_path="settings"),
+]
+nav = st.navigation(pages, position="top")
+nav.run()
+st.caption(f'Sync: {"✅ GitHub" if storage.github_enabled() else "⚠️ local disk only"}')
