@@ -332,7 +332,17 @@ def settings_page():
 hc1, hc2, hc3 = st.columns([1.3, 7, 1.7], vertical_alignment="center")
 hc1.markdown('<div class="brand">📈 IFVG <span>Journal</span></div>', unsafe_allow_html=True)
 with hc2:
-    page = st.radio("Navigation", PAGES, horizontal=True, label_visibility="collapsed", key="page")
+    if "page" not in st.session_state:
+        st.session_state["page"] = PAGES[0]
+    if hasattr(st, "pills"):
+        _p = st.pills("Navigation", PAGES, selection_mode="single", default=st.session_state["page"],
+                      label_visibility="collapsed", key="nav_pills")
+        if _p:  # clicking the active pill deselects it; keep the current page in that case
+            st.session_state["page"] = _p
+    else:
+        st.session_state["page"] = st.radio("Navigation", PAGES, horizontal=True, label_visibility="collapsed",
+                                            index=PAGES.index(st.session_state["page"]))
+    page = st.session_state["page"]
 hc3.markdown(f'<div class="sync">Sync: {"✅ GitHub" if storage.github_enabled() else "⚠️ local only"}</div>',
              unsafe_allow_html=True)
 
