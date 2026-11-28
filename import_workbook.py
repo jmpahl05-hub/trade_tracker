@@ -11,7 +11,7 @@ import pandas as pd
 from core import INPUT_COLS
 
 DATA = Path(__file__).parent / "data"
-SHOTS = DATA / "screenshots"
+SHOTS = Path(__file__).parent / "static" / "screenshots"
 
 
 def _t(v):
@@ -74,7 +74,7 @@ def settings_from_key(ws):
 
 
 def main(path):
-    DATA.mkdir(exist_ok=True); SHOTS.mkdir(exist_ok=True)
+    DATA.mkdir(exist_ok=True); SHOTS.mkdir(parents=True, exist_ok=True)
     wb = openpyxl.load_workbook(path)
     for f in SHOTS.glob("*"):
         f.unlink()

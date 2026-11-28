@@ -1,7 +1,8 @@
 # IFVG Trade Journal (Streamlit)
 
-Files: `app.py` (UI), `core.py` (scoring/stats), `storage.py` (CSV + GitHub sync), `import_workbook.py` (one-time import),
-`data/` (trades.csv, backtests.csv, settings.json, screenshots/).
+Files: `app.py` (pages), `ui.py` (styling/tables/charts), `core.py` (scoring/stats), `storage.py` (CSV + GitHub sync),
+`import_workbook.py` (one-time import), `data/` (trades.csv, backtests.csv, settings.json),
+`static/screenshots/` (chart images, served at /app/static/screenshots/), `.streamlit/config.toml` (theme + static serving).
 
 ## Run locally
     pip install -r requirements.txt
