@@ -1,0 +1,175 @@
+"""Scoring + statistics. Pure pandas, no Streamlit. Mirrors the workbook formulas."""
+import numpy as np
+import pandas as pd
+
+INPUT_COLS = ["Date", "Session", "Instrument", "Direction", "RejTF", "RejType", "LRLR",
+              "DataHL", "EqualHL", "RelEqHL", "UntappedFVG", "UntappedTF", "VShape",
+              "IntendedRR", "MovedBE", "BETime", "ResultR", "Screenshot", "Notes"]
+CALC_COLS = ["Valid", "Pools", "Score", "Grade", "Outcome"]
+POOL_COLS = {"DataHL": "Data high/low", "EqualHL": "Equal highs/lows",
+             "RelEqHL": "Relative equal highs/lows", "UntappedFVG": "Untapped FVG"}
+
+
+def _yes(s):
+    return s.astype(str).str.strip().str.lower().eq("yes")
+
+
+def compute(df: pd.DataFrame, S: dict) -> pd.DataFrame:
+    """Add Valid / Pools / Score / Grade / Outcome (same rules as the Trade Log sheet)."""
+    d = df.copy().reset_index(drop=True)
+    for c in INPUT_COLS:
+        if c not in d:
+            d[c] = np.nan
+    d["ResultR"] = pd.to_numeric(d["ResultR"], errors="coerce")
+    d["IntendedRR"] = pd.to_numeric(d["IntendedRR"], errors="coerce")
+    d["Date"] = pd.to_datetime(d["Date"], errors="coerce")
+    d.insert(0, "#", np.arange(1, len(d) + 1))
+
+    pools = pd.concat([_yes(d[c]) for c in POOL_COLS], axis=1)
+    pools.columns = list(POOL_COLS)
+    d["Pools"] = pools.sum(axis=1).astype(int)
+    d["Valid"] = np.where(_yes(d["LRLR"]) & (d["Pools"] >= 1), "Yes", "No")
+
+    w = S["weights"]
+    pool_credit = dict(zip(POOL_COLS, S["pool_credit"].values()))  # same order as Grading Key
+    scores = []
+    for i, r in d.iterrows():
+        if r["Valid"] != "Yes" or pd.isna(r["RejTF"]) or pd.isna(r["RejType"]) or pd.isna(r["VShape"]) \
+                or r["RejTF"] not in S["tf_credit"] or r["RejType"] not in S["type_bonus"]:
+            scores.append(np.nan); continue
+        rej = w["rejection"] * min(1, S["tf_credit"][r["RejTF"]] + S["type_bonus"][r["RejType"]])
+        best = max([pool_credit[c] for c in POOL_COLS if pools.loc[i, c]] + [0])
+        liq = w["liquidity"] * min(1, best + S["stack_bonus"] * max(0, r["Pools"] - 1))
+        v = w["vshape"] * (1 if _yes(pd.Series([r["VShape"]])).iloc[0] else 0)
+        scores.append(rej + liq + v)
+    d["Score"] = scores
+
+    cuts = sorted(S["grades"])
+    def grade(row):
+        if row["Valid"] == "No":
+            return "N/V"
+        if pd.isna(row["Score"]):
+            return ""
+        g = cuts[0][1]
+        for lo, name in cuts:
+            if row["Score"] >= lo:
+                g = name
+        return g
+    d["Grade"] = d.apply(grade, axis=1)
+
+    def outcome(r):
+        if pd.isna(r):
+            return ""
+        return "BE" if abs(r) <= S["be_band"] else ("Win" if r > 0 else "Loss")
+    d["Outcome"] = d["ResultR"].map(outcome)
+    return d
+
+
+# ---------------------------------------------------------------- statistics
+def _pct(x):
+    return np.nan if x is None else x
+
+
+def overall(d: pd.DataFrame, S: dict) -> pd.DataFrame:
+    """The OVERALL PERFORMANCE table: All trades vs Valid setups only."""
+    def stats(x: pd.DataFrame, is_all: bool):
+        t = x[x["ResultR"].notna()]
+        wins, losses, bes = (t["Outcome"] == "Win").sum(), (t["Outcome"] == "Loss").sum(), (t["Outcome"] == "BE").sum()
+        n = len(t)
+        aw = t.loc[t["Outcome"] == "Win", "ResultR"].mean()
+        al = t.loc[t["Outcome"] == "Loss", "ResultR"].mean()
+        gross_l = t.loc[t["Outcome"] == "Loss", "ResultR"].sum()
+        tot = t["ResultR"].sum()
+        return {
+            "Total trades": n, "Wins": wins, "Losses": losses, "Break-evens": bes,
+            "Break-even rate": bes / n if n else np.nan,
+            "Win rate": wins / (wins + losses) if wins + losses else np.nan,
+            "Average win (R)": aw, "Average loss (R)": al,
+            "Realized reward : risk": aw / abs(al) if pd.notna(aw) and pd.notna(al) and al != 0 else np.nan,
+            "Average intended RR": t["IntendedRR"].mean(),
+            "Expectancy (avg R per trade)": tot / n if n else np.nan,
+            "Total R": tot,
+            "Profit factor": t.loc[t["Outcome"] == "Win", "ResultR"].sum() / abs(gross_l) if gross_l else np.nan,
+            "Average trade score": x["Score"].mean(),
+        }
+    a = stats(d, True)
+    v = stats(d[d["Valid"] == "Yes"], False)
+    notes = {
+        "Break-evens": "Within the break-even band set in Settings",
+        "Break-even rate": "Break-evens / total trades. Does not affect win rate",
+        "Win rate": "Wins / (wins + losses). Break-evens left out",
+        "Realized reward : risk": "Average win / average loss",
+        "Average intended RR": "From your Intended RR column",
+        "Expectancy (avg R per trade)": "Break-evens count as 0R trades",
+        "Profit factor": "Gross R won / gross R lost",
+        "Average trade score": "Out of 100, valid setups only",
+    }
+    out = pd.DataFrame({"Metric": list(a), "All trades": list(a.values()), "Valid setups only": list(v.values())})
+    out["Note"] = out["Metric"].map(notes).fillna("")
+    t = d[d["ResultR"].notna()]
+    extra = pd.DataFrame([
+        {"Metric": "Invalid trades (rule breaks)", "All trades": (d["Valid"] == "No").sum(), "Valid setups only": np.nan,
+         "Note": "No LRLR or no pool marked at the target"},
+        {"Metric": "R from invalid trades", "All trades": d.loc[d["Valid"] == "No", "ResultR"].sum(), "Valid setups only": np.nan, "Note": ""},
+    ])
+    return pd.concat([out, extra], ignore_index=True)
+
+
+def breakdown(d: pd.DataFrame, key, labels) -> pd.DataFrame:
+    """Valid setups with a result, grouped. `key` is a column name or {label: column} for pool flags."""
+    v = d[(d["Valid"] == "Yes") & d["ResultR"].notna()]
+    rows = []
+    for lab in labels:
+        if isinstance(key, dict):
+            col = [c for c, n in key.items() if n == lab][0]
+            g = v[_yes(v[col])]
+        else:
+            g = v[v[key].astype(str) == str(lab)]
+        w, l = (g["Outcome"] == "Win").sum(), (g["Outcome"] == "Loss").sum()
+        rows.append({"": lab, "Trades": len(g), "Wins": w,
+                     "Win rate (excl. BE)": w / (w + l) if w + l else np.nan,
+                     "Avg R": g["ResultR"].sum() / len(g) if len(g) else np.nan,
+                     "Total R": g["ResultR"].sum(), "Break-evens": (g["Outcome"] == "BE").sum()})
+    return pd.DataFrame(rows)
+
+
+def monthly(d: pd.DataFrame, first_month: pd.Timestamp, months: int = 24) -> pd.DataFrame:
+    t = d[d["ResultR"].notna()].copy()
+    def row(label, x):
+        n = len(x); w = (x["Outcome"] == "Win").sum(); l = (x["Outcome"] == "Loss").sum(); e = (x["Outcome"] == "BE").sum()
+        tot = x["ResultR"].sum(); gl = x.loc[x["Outcome"] == "Loss", "ResultR"].sum()
+        return {"Month": label, "Trades": n, "Wins": w, "Losses": l, "Break-evens": e,
+                "Win rate (excl. BE)": w / (w + l) if w + l else np.nan,
+                "BE rate": e / n if n else np.nan, "Total R": tot if n else np.nan,
+                "Avg R per trade": tot / n if n else np.nan,
+                "Avg win (R)": x.loc[x["Outcome"] == "Win", "ResultR"].mean(),
+                "Avg loss (R)": x.loc[x["Outcome"] == "Loss", "ResultR"].mean(),
+                "Profit factor": x.loc[x["Outcome"] == "Win", "ResultR"].sum() / abs(gl) if gl else np.nan,
+                "Avg score": x["Score"].mean(), "Invalid trades": (x["Valid"] == "No").sum()}
+    rows = [row("ALL TIME", t)]
+    start = pd.Timestamp(first_month).replace(day=1)
+    for i in range(months):
+        m = start + pd.DateOffset(months=i)
+        x = t[(t["Date"] >= m) & (t["Date"] < m + pd.DateOffset(months=1))]
+        rows.append(row(m.strftime("%b %Y"), x))
+    out = pd.DataFrame(rows)
+    mask = out["Month"] != "ALL TIME"
+    last = t["Date"].max()
+    out["Cumulative R"] = np.nan
+    out.loc[mask, "Cumulative R"] = out.loc[mask, "Total R"].fillna(0).cumsum()
+    out.loc[0, "Cumulative R"] = out.loc[0, "Total R"]
+    if pd.notna(last):
+        keep = pd.to_datetime(out.loc[mask, "Month"], format="%b %Y") <= last
+        out.loc[mask & ~keep.reindex(out.index, fill_value=False), "Cumulative R"] = np.nan
+    return out
+
+
+def history(d: pd.DataFrame) -> pd.DataFrame:
+    t = d[d["ResultR"].notna()].copy()
+    t["Cumulative R"] = t["ResultR"].cumsum()
+    wins = (t["Outcome"] == "Win").cumsum(); losses = (t["Outcome"] == "Loss").cumsum()
+    t["Running win rate (excl. BE)"] = (wins / (wins + losses)).where(wins + losses > 0)
+    t["Running avg R"] = t["Cumulative R"] / np.arange(1, len(t) + 1)
+    t["Drawdown from peak (R)"] = t["Cumulative R"] - np.maximum(0, t["Cumulative R"].cummax())
+    return t[["#", "Date", "Session", "Instrument", "Direction", "Grade", "Outcome", "ResultR",
+              "Cumulative R", "Running win rate (excl. BE)", "Running avg R", "Drawdown from peak (R)"]]
