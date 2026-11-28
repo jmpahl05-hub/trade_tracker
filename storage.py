@@ -19,7 +19,8 @@ import pandas as pd
 from core import INPUT_COLS
 
 DATA = Path(__file__).parent / "data"
-SHOTS = DATA / "screenshots"
+ROOT = Path(__file__).parent
+SHOTS = ROOT / "static" / "screenshots"   # served at /app/static/screenshots/<file>
 FILES = {"live": "trades.csv", "backtest": "backtests.csv"}
 
 
@@ -56,10 +57,12 @@ def github_enabled() -> bool:
 
 
 def _push(rel_path: str, content: bytes, message: str):
+    """rel_path is relative to the data folder, or starts with 'static/' for screenshots."""
     import requests
     c = _gh()
     folder = c.get("folder", "data").strip("/")
-    url = f"https://api.github.com/repos/{c['repo']}/contents/{folder}/{rel_path}"
+    repo_path = rel_path if rel_path.startswith("static/") else f"{folder}/{rel_path}"
+    url = f"https://api.github.com/repos/{c['repo']}/contents/{repo_path}"
     h = {"Authorization": f"Bearer {c['token']}", "Accept": "application/vnd.github+json"}
     branch = c.get("branch", "main")
     r = requests.get(url, headers=h, params={"ref": branch}, timeout=30)
@@ -104,7 +107,7 @@ def save_screenshot(kind: str, name: str, data: bytes) -> str:
     (SHOTS / fn).write_bytes(data)
     if github_enabled():
         try:
-            _push(f"screenshots/{fn}", data, f"Add screenshot {fn}")
+            _push(f"static/screenshots/{fn}", data, f"Add screenshot {fn}")
         except Exception:
             pass
     return fn
