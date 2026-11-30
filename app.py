@@ -72,10 +72,10 @@ def dashboard(kind):
     with right:
         h = core.history(d)
         ui.section("Win rate & break-even rate · running")
-        ui.rate_chart(h, height=170)
+        ui.rate_chart(h, height=250)
         ui.section("Total R by grade")
         g = core.breakdown(d, "Grade", grades_desc(S))
-        ui.bar_chart(g, "Group", "Total R", height=150)
+        ui.bar_chart(g, "Group", "Total R", height=120)
 
     ui.section("Breakdowns")
     tabs = st.tabs(["Grade", "Timeframe", "Type", "Pool", "Stacked", "Session", "BE mgmt", "V-shape"])
@@ -138,7 +138,21 @@ def monthly_page():
     tot = row["Total R"]
     ui.section(f"Trade log · {title} · {len(sub)} trade{'s' if len(sub) != 1 else ''}"
                + ("" if pd.isna(tot) else f" · {tot:+.2f}R"))
-    log_view(sub, raw, selected=None, chart_link="log")
+    lc, rc = st.columns([7, 5], gap="medium")
+    with lc:
+        log_view(sub, raw, selected=None, chart_link="log")
+    with rc:
+        ui.section(f"Win rate & break-even rate · {title}")
+        hm = core.history(sub)
+        if hm.empty:
+            st.info("No completed trades in this month yet.")
+        else:
+            hm = hm.reset_index(drop=True)
+            hm["n"] = np.arange(1, len(hm) + 1)
+            if sel == "all":
+                ui.rate_chart(hm, height=300, xcol="#", xtitle="Trade #")
+            else:
+                ui.rate_chart(hm, height=300, xcol="n", xtitle="Trade of the month (hover for trade #)")
 
 
 def history_page():
@@ -160,9 +174,9 @@ def history_page():
                  scroll=True, left=("Date", "Session", "Dir"))
     with right:
         ui.section("Win rate & break-even rate · running")
-        ui.rate_chart(h, height=210)
+        ui.rate_chart(h, height=320)
         ui.section("Drawdown from peak (R)")
-        ui.area_chart(h, "#", "Drawdown from peak (R)", height=170)
+        ui.area_chart(h, "#", "Drawdown from peak (R)", height=150)
 
 
 # ------------------------------------------------------------------ logs
