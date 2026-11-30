@@ -41,15 +41,14 @@ def dashboard(kind):
         return
     o = core.overall(d, S).set_index("Metric")
     A = lambda m: o.loc[m, "All trades"]
-    V = lambda m: o.loc[m, "Valid setups only"]
     pf = A("Profit factor")
     ui.kpis([
+        ("Win rate", ui.pct(A("Win rate")), f'{int(A("Wins"))}W · {int(A("Losses"))}L (BE excluded)'),
+        ("Break-even rate", f'<span class="neu">{A("Break-even rate"):.0%}</span>', f'{int(A("Break-evens"))} of {int(A("Total trades"))} trades'),
         ("Total R", ui.signed(A("Total R")), f'{int(A("Total trades"))} trades'),
-        ("Win rate", ui.pct(A("Win rate")), f'{int(A("Wins"))}W · {int(A("Losses"))}L · {int(A("Break-evens"))}BE'),
         ("Expectancy", ui.signed(A("Expectancy (avg R per trade)")), "avg R per trade"),
         ("Profit factor", ui.ratio(pf), "gross won / lost"),
-        ("Avg R:R", ui.num(A("Realized reward : risk")), f'intended {A("Average intended RR"):.2f}'),
-        ("Avg score", ui.num(A("Average trade score"), "{:.1f}"), "valid setups, /100"),
+        ("Avg score", ui.num(A("Average trade score"), "{:.1f}"), "out of 100"),
     ])
 
     left, right = st.columns([5, 7], gap="medium")
@@ -62,25 +61,23 @@ def dashboard(kind):
             "Realized reward : risk": ui.num, "Average intended RR": ui.num,
             "Expectancy (avg R per trade)": ui.signed, "Total R": ui.signed,
             "Profit factor": lambda v: ui.num(v), "Average trade score": lambda v: ui.num(v, "{:.1f}"),
-            "Invalid trades (rule breaks)": lambda v: f"{int(v)}", "R from invalid trades": ui.signed,
         }
         rows = []
         for m, r in o.iterrows():
             f = fmt.get(m, ui.num)
             cells = [f'<span title="{ui.esc(r["Note"])}">{ui.esc(m)}</span>']
-            for c in ("All trades", "Valid setups only"):
-                cells.append(ui.num(None) if pd.isna(r[c]) else f(r[c]))
-            rows.append((cells, "tot" if m in ("Total R", "Win rate") else ""))
-        ui.table(["Metric", "All", "Valid only"], rows)
+            cells.append(ui.num(None) if pd.isna(r["All trades"]) else f(r["All trades"]))
+            rows.append((cells, "tot" if m in ("Win rate", "Break-even rate") else ""))
+        ui.table(["Metric", "All trades"], rows)
     with right:
         h = core.history(d)
-        ui.section("Cumulative R")
-        ui.line_chart(h, "#", "Cumulative R", height=170)
-        ui.section("Total R by grade (valid setups)")
+        ui.section("Win rate & break-even rate · running")
+        ui.rate_chart(h, height=170)
+        ui.section("Total R by grade")
         g = core.breakdown(d, "Grade", grades_desc(S))
         ui.bar_chart(g, "Group", "Total R", height=150)
 
-    ui.section("Breakdowns · valid setups only")
+    ui.section("Breakdowns")
     tabs = st.tabs(["Grade", "Timeframe", "Type", "Pool", "Stacked", "Session", "BE mgmt", "V-shape"])
     specs = [("Grade", "Grade", grades_desc(S)), ("Timeframe", "RejTF", list(S["tf_credit"])),
              ("Type", "RejType", list(S["type_bonus"])), ("Pool", POOL_COLS, list(POOL_COLS.values())),
@@ -94,7 +91,7 @@ def dashboard(kind):
 
 # ------------------------------------------------------------------ monthly / history
 def monthly_page():
-    d, S, _ = computed("live")
+    d, S, raw = computed("live")
     t = d[d["ResultR"].notna()]
     if t.empty:
         st.info("No completed trades yet.")
@@ -103,23 +100,45 @@ def monthly_page():
     last = max(t["Date"].max(), pd.Timestamp.today()).replace(day=1)
     n = (last.year - first.year) * 12 + last.month - first.month + 1
     m = core.monthly(d, first, months=n)
-    m = m[(m["Month"] == "ALL TIME") | (m["Trades"] > 0)]
+    m = m[(m["Month"] == "ALL TIME") | (m["Trades"] > 0)].copy()
+    m["key"] = [("all" if x == "ALL TIME" else pd.to_datetime(x, format="%b %Y").strftime("%Y-%m")) for x in m["Month"]]
+
+    keys = list(m["key"])
+    sel = st.query_params.get("month")
+    if sel not in keys:
+        sel = keys[-1]          # most recent month with trades
+
     left, right = st.columns([8, 4], gap="medium")
     with left:
-        ui.section("Monthly stats · live trades only")
+        ui.section("Monthly stats · live trades only · click a month to see its trades")
         rows = []
         for _, r in m.iterrows():
-            rows.append(([ui.esc(r["Month"]), f'{int(r["Trades"])}', f'{int(r["Wins"])}', f'{int(r["Losses"])}',
-                          f'{int(r["Break-evens"])}', ui.pct(r["Win rate (excl. BE)"]), ui.signed(r["Total R"]),
-                          ui.signed(r["Avg R per trade"]), ui.num(r["Profit factor"]),
-                          ui.num(r["Avg score"], "{:.1f}"), f'{int(r["Invalid trades"])}',
-                          ui.signed(r["Cumulative R"])], "tot" if r["Month"] == "ALL TIME" else ""))
-        ui.table(["Month", "Trades", "W", "L", "BE", "Win rate", "Total R", "Avg R", "PF", "Score", "Invalid", "Cum R"], rows)
+            link = f'<a class="mlink" href="?month={r["key"]}" target="_self">{ui.esc(r["Month"])}</a>'
+            cls = ("tot " if r["Month"] == "ALL TIME" else "") + ("sel" if r["key"] == sel else "")
+            rows.append(([link, f'{int(r["Trades"])}', f'{int(r["Wins"])}', f'{int(r["Losses"])}',
+                          f'{int(r["Break-evens"])}', ui.pct(r["Win rate (excl. BE)"]),
+                          ui.num(r["BE rate"] * 100, "{:.0f}%") if pd.notna(r["BE rate"]) else ui.num(None),
+                          ui.signed(r["Total R"]), ui.signed(r["Avg R per trade"]), ui.num(r["Profit factor"]),
+                          ui.num(r["Avg score"], "{:.1f}"), ui.signed(r["Cumulative R"])], cls.strip()))
+        ui.table(["Month", "Trades", "W", "L", "BE", "Win rate", "BE rate", "Total R", "Avg R", "PF", "Score", "Cum R"], rows)
         st.caption("Win rate leaves break-evens out. Backtests are never included.")
     with right:
         ui.section("Total R by month")
         mm = m[m["Month"] != "ALL TIME"]
         ui.bar_chart(mm, "Month", "Total R", height=260)
+
+    # ---- trade log for the selected month
+    row = m[m["key"] == sel].iloc[0]
+    if sel == "all":
+        sub = d
+    else:
+        start = pd.Timestamp(sel + "-01")
+        sub = d[(d["Date"] >= start) & (d["Date"] < start + pd.DateOffset(months=1))]
+    title = "All trades" if sel == "all" else row["Month"]
+    tot = row["Total R"]
+    ui.section(f"Trade log · {title} · {len(sub)} trade{'s' if len(sub) != 1 else ''}"
+               + ("" if pd.isna(tot) else f" · {tot:+.2f}R"))
+    log_view(sub, raw, selected=None, chart_link="log")
 
 
 def history_page():
@@ -134,13 +153,14 @@ def history_page():
         rows = [[f'{int(r["#"])}', r["Date"].strftime("%Y-%m-%d") if pd.notna(r["Date"]) else "",
                  ui.esc(r["Session"]), ui.direction(r["Direction"]), ui.grade_pill(r["Grade"]),
                  ui.outcome_pill(r["Outcome"]), ui.signed(r["ResultR"]), ui.signed(r["Cumulative R"]),
-                 ui.pct(r["Running win rate (excl. BE)"]), ui.signed(r["Running avg R"]),
+                 ui.pct(r["Running win rate (excl. BE)"]),
+                 ui.num(r["Running BE rate"] * 100, "{:.0f}%"), ui.signed(r["Running avg R"]),
                  ui.signed(r["Drawdown from peak (R)"], good_pos=True)] for _, r in h.iterrows()]
-        ui.table(["#", "Date", "Session", "Dir", "Grade", "Result", "R", "Cum R", "Win %", "Avg R", "DD"], rows,
+        ui.table(["#", "Date", "Session", "Dir", "Grade", "Result", "R", "Cum R", "Win %", "BE %", "Avg R", "DD"], rows,
                  scroll=True, left=("Date", "Session", "Dir"))
     with right:
-        ui.section("Cumulative R")
-        ui.line_chart(h, "#", "Cumulative R", height=190)
+        ui.section("Win rate & break-even rate · running")
+        ui.rate_chart(h, height=210)
         ui.section("Drawdown from peak (R)")
         ui.area_chart(h, "#", "Drawdown from peak (R)", height=170)
 
@@ -150,10 +170,13 @@ def shot_files(cell):
     return [f for f in str(cell).split(";") if f]
 
 
-def shot_badge(cell, n):
+def shot_badge(cell, n, link="here"):
     k = len(shot_files(cell))
     if k == 0:
         return '<span class="mut">–</span>'
+    if link == "log":   # from another page: jump to the Trade Log with this trade selected
+        return (f'<a class="pick" href="trade-log?trade={n}" target="_self" title="Open chart in Trade Log">'
+                f'📷{k if k > 1 else ""}</a>')
     return (f'<a class="pick" href="?trade={n}" target="_self" title="Show chart for trade #{n}">'
             f'📷{k if k > 1 else ""}</a>')
 
@@ -208,7 +231,7 @@ def chart_viewer(kind, d, raw, have, sel):
 AI_PROMPT = """You are a disciplined ICT/IFVG futures trading coach reviewing one journal entry.
 The trader's entry model is always a 1m (or 30s) IFVG. Their grading rules: rejection area (FVG timeframe), liquidity
 target (data high/low > equal highs/lows > relative equal > untapped FVG, plus stacking), and V-shape entry (most important).
-A trade is valid only with LRLR structure and at least one pool at the target.
+Every trade is graded; LRLR and break-even handling are logged but never disqualify a trade.
 
 Trade data:
 {facts}
@@ -265,7 +288,7 @@ def review_panel(kind, d, raw, S, sel):
         st.markdown(st.session_state[key])
 
 
-def log_view(d, raw, selected=None):
+def log_view(d, raw, selected=None, chart_link="here"):
     rows = []
     for i, r in d.iterrows():
         notes = str(raw.loc[i, "Notes"] or "")
@@ -273,7 +296,7 @@ def log_view(d, raw, selected=None):
                      ui.esc(r["Instrument"]), ui.direction(r["Direction"]), ui.esc(r["Session"]),
                      ui.esc(r["RejTF"]), "✓" if str(r["VShape"]) == "Yes" else '<span class="mut">–</span>',
                      f'{int(r["Pools"])}', ui.num(r["Score"], "{:.0f}"), ui.grade_pill(r["Grade"]),
-                     ui.outcome_pill(r["Outcome"]), ui.signed(r["ResultR"]), shot_badge(raw.loc[i, "Screenshot"], int(r["#"])),
+                     ui.outcome_pill(r["Outcome"]), ui.signed(r["ResultR"]), shot_badge(raw.loc[i, "Screenshot"], int(r["#"]), chart_link),
                      f'<span title="{ui.esc(notes)}">{ui.esc(notes[:70])}{"…" if len(notes) > 70 else ""}</span>'], "sel" if selected == int(r["#"]) else ""))
     ui.table(["#", "Date", "Inst", "Dir", "Session", "TF", "V", "Pools", "Score", "Grade", "Result", "R", "Chart", "Notes"],
              rows, scroll=True, left=("Date", "Inst", "Dir", "Session", "TF", "Notes"))
@@ -337,7 +360,6 @@ def log_editor(kind, d, S, raw):
         "ResultR": st.column_config.NumberColumn("Final result (R)", format="%.2f"),
         "Screenshot": st.column_config.TextColumn("Screenshot files", disabled=True),
         "Notes": st.column_config.TextColumn("Notes", width="large"),
-        "Valid": st.column_config.TextColumn("Valid?", disabled=True),
         "Pools": st.column_config.NumberColumn("Pools", disabled=True),
         "Score": st.column_config.NumberColumn("Score", format="%.1f", disabled=True),
         "Grade": st.column_config.TextColumn("Grade", disabled=True),
@@ -432,9 +454,9 @@ def settings_page():
     S["sessions"] = [x.strip() for x in a.text_area("Sessions (one per line)", "\n".join(S["sessions"]), height=110).splitlines() if x.strip()]
     S["instruments"] = [x.strip() for x in b.text_area("Instruments (one per line)", "\n".join(S["instruments"]), height=110).splitlines() if x.strip()]
 
-    with st.expander("Validity rule & scoring assumptions"):
+    with st.expander("How trades are graded"):
         st.markdown(
-            "- A trade is **valid** only if LRLR is *Yes* and at least one liquidity pool is marked *Yes* at the target.\n"
+            "- **Every trade is graded.** LRLR and break-even handling are logged for your own review but never make a trade invalid.\n"
             "- Score = weight × credit for rejection timeframe (+ type bonus, capped at 100%) + weight × best pool credit "
             "(+ stacking bonus, capped) + V-shape weight if *Yes*.\n"
             "- Untapped FVG timeframe is logged but doesn't change the score.\n"

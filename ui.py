@@ -56,6 +56,7 @@ table.t td.notes {max-width:260px; overflow:hidden; text-overflow:ellipsis; colo
 .rv-b.bad {background:rgba(239,68,68,.08); border-color:#ef4444;} .rv-b.bad .rv-t {color:#ef4444;}
 .rv-b.tip {background:rgba(59,130,246,.09); border-color:#3b82f6;} .rv-b.tip .rv-t {color:#60a5fa;}
 table.t tr.sel td {background:#1b2a4a;}
+a.mlink {color:#60a5fa; text-decoration:none; font-weight:600;} a.mlink:hover {text-decoration:underline;}
 a.pick {text-decoration:none; font-size:1rem;} a.pick:hover {filter:brightness(1.4);}
 a.shot {color:#60a5fa; text-decoration:none; font-weight:600; margin-right:.4rem;}
 a.shot:hover {text-decoration:underline;}
@@ -179,14 +180,14 @@ def review(card):
     head = (f'<div class="rv-h"><div>{gp}</div><div class="rv-s">{score}</div><div>{outcome_pill(card["outcome"])}</div>'
             f'<div>{signed(card["R"])}<span class="mut"> R</span></div></div>')
     bars = ""
-    if card["valid"]:
+    if card["scored"]:
         for name, got, mx in card["parts"]:
             pctw = 0 if not mx else max(0, min(100, got / mx * 100))
             col = GREEN if pctw >= 75 else (AMBER if pctw >= 40 else RED)
             bars += (f'<div class="bar-row"><span class="bar-l">{esc(name)}</span><div class="bar"><div style="width:{pctw:.0f}%;background:{col}"></div></div>'
                      f'<span class="bar-v">{got:.1f}/{mx:g}</span></div>')
     else:
-        bars = '<div class="mut" style="font-size:.78rem;margin:.3rem 0">Invalid setup, so it has no score. See what broke the rules below.</div>'
+        bars = '<div class="mut" style="font-size:.78rem;margin:.3rem 0">Not enough detail to score yet. Fill in the rejection timeframe, rejection type and V-shape.</div>'
 
     def block(title, cls, items):
         if not items:
@@ -197,3 +198,19 @@ def review(card):
     body = (block("✅ What you did right", "ok", card["right"]) + block("⚠️ What needs work", "bad", card["wrong"]) +
             block("💡 Pointers", "tip", card["tips"]))
     st.markdown(f'<div class="rv">{head}{bars}{body}</div>', unsafe_allow_html=True)
+
+
+def rate_chart(h, height=190):
+    """Running win rate (excl. BE) and break-even rate by trade number."""
+    names = ["Win rate (excl. BE)", "Break-even rate"]
+    df = pd.DataFrame({"x": pd.to_numeric(h["#"]), names[0]: h["Running win rate (excl. BE)"].values,
+                       names[1]: h["Running BE rate"].values})
+    long = df.melt("x", var_name="series", value_name="value").dropna()
+    chart = alt.Chart(long).mark_line(strokeWidth=2.5, point=alt.OverlayMarkDef(size=40)).encode(
+        x=alt.X("x:Q", title=None, axis=alt.Axis(tickMinStep=1)),
+        y=alt.Y("value:Q", title=None, axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
+        color=alt.Color("series:N", scale=alt.Scale(domain=names, range=[GREEN, AMBER]),
+                        legend=alt.Legend(orient="top", title=None)),
+        tooltip=[alt.Tooltip("x:Q", title="Trade #"), alt.Tooltip("series:N", title=""),
+                 alt.Tooltip("value:Q", title="Rate", format=".0%")])
+    st.altair_chart(chart.properties(height=height), use_container_width=True)
