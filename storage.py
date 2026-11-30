@@ -62,9 +62,28 @@ def _gh():
         return None
 
 
+_TOKEN_PREFIXES = ("github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_")
+
+
+def config_problem():
+    """Spot the common Secrets mistakes (never echoes the secret values back)."""
+    c = _gh()
+    if not c:
+        return None
+    tok, repo = str(c.get("token", "")).strip(), str(c.get("repo", "")).strip()
+    if repo.startswith(_TOKEN_PREFIXES):
+        return ("The `repo` line in Secrets contains your token. `repo` must be your GitHub username and repository name, "
+                "like `your-username/your-repo`, and the token belongs on the `token` line.")
+    if "/" in tok and not tok.startswith(_TOKEN_PREFIXES):
+        return "The `token` line looks like a repo name. Put the token (starts with github_pat_) on `token` and `your-username/your-repo` on `repo`."
+    if repo and "/" not in repo:
+        return "`repo` must look like `your-username/your-repo` (the part after github.com/ in your repository's address)."
+    return None
+
+
 def github_enabled() -> bool:
     c = _gh()
-    return bool(c and c.get("token") and c.get("repo"))
+    return bool(c and c.get("token") and c.get("repo") and not config_problem())
 
 
 def _branch(c=None) -> str:
@@ -76,7 +95,8 @@ def _req(method, path, **kw):
     c = _gh()
     h = {"Authorization": f"Bearer {c['token']}", "Accept": kw.pop("accept", "application/vnd.github+json"),
          "X-GitHub-Api-Version": "2022-11-28"}
-    return getattr(requests, method)(f"https://api.github.com/repos/{c['repo']}/{path}", headers=h, timeout=60, **kw)
+    url = f"https://api.github.com/repos/{c['repo']}" + (f"/{path}" if path else "")   # no trailing slash
+    return getattr(requests, method)(url, headers=h, timeout=60, **kw)
 
 
 def _repo_path(rel_path: str) -> str:
@@ -243,19 +263,51 @@ def push_all() -> Result:
         return Result("error", f"Push failed: {e}")
 
 
+def _diagnose_404(c) -> list:
+    """The repo wasn't found: work out whether the token, the account or the repo name is the problem."""
+    import requests
+    h = {"Authorization": f"Bearer {c['token']}", "Accept": "application/vnd.github+json"}
+    out = [(False, f"GitHub says repo '{c['repo']}' was not found for this token.")]
+    try:
+        u = requests.get("https://api.github.com/user", headers=h, timeout=30)
+        if u.status_code == 401:
+            return [(False, "GitHub rejected the token itself (invalid, deleted or expired, or pasted with extra characters). "
+                            "Create a new token and paste it again on the `token` line.")]
+        login = u.json().get("login", "?") if u.status_code == 200 else "?"
+        out.append((True, f"The token is valid and belongs to account '{login}'."))
+        rl = requests.get("https://api.github.com/user/repos", headers=h, params={"per_page": 100}, timeout=30)
+        names = [x["full_name"] for x in rl.json()] if rl.status_code == 200 else []
+        if names:
+            out.append((True, "Repos this token can see: " + ", ".join(names)))
+            wanted = c["repo"].lower()
+            close = [n for n in names if n.lower() == wanted]
+            if close and close[0] != c["repo"]:
+                out.append((False, f"Capitalization differs. Use exactly: {close[0]}"))
+            elif not close:
+                out.append((False, "Your repo isn't in that list. Either fix the `repo` line to match one of those names exactly, "
+                                   "or edit the token on GitHub and add the repo under 'Only select repositories'."))
+        else:
+            out.append((False, "This token can't see any repositories. On GitHub, edit the token and under "
+                               "'Only select repositories' pick your journal repo, with Contents set to Read and write."))
+    except Exception as e:
+        out.append((False, f"Diagnosis failed: {e}"))
+    return out
+
+
 def check_connection() -> list:
     """Step-by-step check for the Settings page. Returns [(ok, text)]."""
     c = _gh()
     if not c or not c.get("token") or not c.get("repo"):
         return [(False, "No [github] token/repo found in Secrets. Add them (see the README) and reboot the app.")]
+    if config_problem():
+        return [(False, config_problem())]
     steps = []
     try:
         r = _req("get", "")
         if r.status_code == 401:
             return [(False, "GitHub rejected the token (invalid or expired). Create a new token and update Secrets.")]
         if r.status_code == 404:
-            return [(False, f"Repo '{c['repo']}' not found, or the token doesn't have access to it. "
-                            "Check the spelling (owner/name) and that the token is limited to this repo.")]
+            return _diagnose_404(c)
         r.raise_for_status()
         j = r.json()
         steps.append((True, f"Connected to {j['full_name']}."))
