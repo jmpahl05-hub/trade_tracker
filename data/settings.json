@@ -1,19 +1,19 @@
 {
   "weights": {
-    "rejection": 25,
-    "liquidity": 35,
-    "vshape": 40
+    "rejection": 30.0,
+    "liquidity": 40.0,
+    "vshape": 30.0
   },
   "tf_credit": {
     "5m": 0.6,
     "15m": 0.7,
     "1H": 0.8,
     "4H": 0.9,
-    "Daily": 1,
-    "Weekly": 1
+    "Daily": 1.0,
+    "Weekly": 1.0
   },
   "type_bonus": {
-    "FVG rejection": 0,
+    "FVG rejection": 0.0,
     "Data high/low sweep in FVG": 0.2
   },
   "pool_credit": {
