@@ -200,17 +200,35 @@ def review(card):
     st.markdown(f'<div class="rv">{head}{bars}{body}</div>', unsafe_allow_html=True)
 
 
-def rate_chart(h, height=190):
-    """Running win rate (excl. BE) and break-even rate by trade number."""
+def rate_chart(h, height=280, xcol="#", xtitle=None):
+    """Running win rate (excl. BE) and break-even rate. Each point is labelled with its percentage
+    (every point up to 20 trades, then roughly 12 evenly spaced ones plus the last); hover/tap for details."""
     names = ["Win rate (excl. BE)", "Break-even rate"]
-    df = pd.DataFrame({"x": pd.to_numeric(h["#"]), names[0]: h["Running win rate (excl. BE)"].values,
-                       names[1]: h["Running BE rate"].values})
-    long = df.melt("x", var_name="series", value_name="value").dropna()
-    chart = alt.Chart(long).mark_line(strokeWidth=2.5, point=alt.OverlayMarkDef(size=40)).encode(
-        x=alt.X("x:Q", title=None, axis=alt.Axis(tickMinStep=1)),
-        y=alt.Y("value:Q", title=None, axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
-        color=alt.Color("series:N", scale=alt.Scale(domain=names, range=[GREEN, AMBER]),
-                        legend=alt.Legend(orient="top", title=None)),
-        tooltip=[alt.Tooltip("x:Q", title="Trade #"), alt.Tooltip("series:N", title=""),
+    df = pd.DataFrame({"x": pd.to_numeric(h[xcol]).values, "trade": pd.to_numeric(h["#"]).values,
+                       names[0]: h["Running win rate (excl. BE)"].values, names[1]: h["Running BE rate"].values})
+    long = df.melt(["x", "trade"], var_name="series", value_name="value").dropna()
+    xs = sorted(df["x"].unique())
+    step = 1 if len(xs) <= 20 else int(np.ceil(len(xs) / 12))
+    label_xs = set(xs[::step]) | {xs[-1]}
+    lab = long[long["x"].isin(label_xs)]
+
+    xenc = alt.X("x:Q", title=xtitle, axis=alt.Axis(tickMinStep=1, grid=False),
+                 scale=alt.Scale(nice=False, padding=14))
+    yenc = alt.Y("value:Q", title=None, axis=alt.Axis(format="%", values=[0, 0.25, 0.5, 0.75, 1]),
+                 scale=alt.Scale(domain=[0, 1.12], nice=False))
+    cenc = alt.Color("series:N", scale=alt.Scale(domain=names, range=[GREEN, AMBER]),
+                     legend=alt.Legend(orient="top", title=None))
+    nolegend = alt.Color("series:N", scale=alt.Scale(domain=names, range=[GREEN, AMBER]), legend=None)
+
+    ref = alt.Chart(pd.DataFrame({"y": [0.5]})).mark_rule(color=MUTED, strokeDash=[4, 4], opacity=0.5).encode(y="y:Q")
+    line = alt.Chart(long).mark_line(strokeWidth=2.5).encode(x=xenc, y=yenc, color=cenc)
+    pts = alt.Chart(long).mark_point(filled=True, size=70).encode(
+        x=xenc, y=yenc, color=nolegend,
+        tooltip=[alt.Tooltip("trade:Q", title="Trade #"), alt.Tooltip("series:N", title="Series"),
                  alt.Tooltip("value:Q", title="Rate", format=".0%")])
-    st.altair_chart(chart.properties(height=height), use_container_width=True)
+    win_lab = alt.Chart(lab[lab["series"] == names[0]]).mark_text(dy=-12, fontSize=11, fontWeight="bold").encode(
+        x=xenc, y=yenc, color=nolegend, text=alt.Text("value:Q", format=".0%"))
+    be_lab = alt.Chart(lab[lab["series"] == names[1]]).mark_text(dy=14, fontSize=11, fontWeight="bold").encode(
+        x=xenc, y=yenc, color=nolegend, text=alt.Text("value:Q", format=".0%"))
+    chart = alt.layer(ref, line, pts, win_lab, be_lab).properties(height=height)
+    st.altair_chart(chart, use_container_width=True)
