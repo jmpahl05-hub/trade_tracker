@@ -5,7 +5,7 @@ import pandas as pd
 INPUT_COLS = ["Date", "Session", "Instrument", "Direction", "RejTF", "RejType", "LRLR",
               "DataHL", "EqualHL", "RelEqHL", "UntappedFVG", "UntappedTF", "VShape",
               "IntendedRR", "MovedBE", "BETime", "ResultR", "Screenshot", "Notes"]
-CALC_COLS = ["Valid", "Pools", "Score", "Grade", "Outcome"]
+CALC_COLS = ["Pools", "Score", "Grade", "Outcome"]
 POOL_COLS = {"DataHL": "Data high/low", "EqualHL": "Equal highs/lows",
              "RelEqHL": "Relative equal highs/lows", "UntappedFVG": "Untapped FVG"}
 
@@ -15,7 +15,7 @@ def _yes(s):
 
 
 def compute(df: pd.DataFrame, S: dict) -> pd.DataFrame:
-    """Add Valid / Pools / Score / Grade / Outcome (same rules as the Trade Log sheet)."""
+    """Add Pools / Score / Grade / Outcome. Every trade is gradable: LRLR and BE are logged but never disqualify."""
     d = df.copy().reset_index(drop=True)
     for c in INPUT_COLS:
         if c not in d:
@@ -28,13 +28,12 @@ def compute(df: pd.DataFrame, S: dict) -> pd.DataFrame:
     pools = pd.concat([_yes(d[c]) for c in POOL_COLS], axis=1)
     pools.columns = list(POOL_COLS)
     d["Pools"] = pools.sum(axis=1).astype(int)
-    d["Valid"] = np.where(_yes(d["LRLR"]) & (d["Pools"] >= 1), "Yes", "No")
 
     w = S["weights"]
     pool_credit = dict(zip(POOL_COLS, S["pool_credit"].values()))  # same order as Grading Key
     scores = []
     for i, r in d.iterrows():
-        if r["Valid"] != "Yes" or pd.isna(r["RejTF"]) or pd.isna(r["RejType"]) or pd.isna(r["VShape"]) \
+        if pd.isna(r["RejTF"]) or pd.isna(r["RejType"]) or pd.isna(r["VShape"]) \
                 or r["RejTF"] not in S["tf_credit"] or r["RejType"] not in S["type_bonus"]:
             scores.append(np.nan); continue
         rej = w["rejection"] * min(1, S["tf_credit"][r["RejTF"]] + S["type_bonus"][r["RejType"]])
@@ -46,8 +45,6 @@ def compute(df: pd.DataFrame, S: dict) -> pd.DataFrame:
 
     cuts = sorted(S["grades"])
     def grade(row):
-        if row["Valid"] == "No":
-            return "N/V"
         if pd.isna(row["Score"]):
             return ""
         g = cuts[0][1]
@@ -71,7 +68,7 @@ def _pct(x):
 
 
 def overall(d: pd.DataFrame, S: dict) -> pd.DataFrame:
-    """The OVERALL PERFORMANCE table: All trades vs Valid setups only."""
+    """The OVERALL PERFORMANCE table (all trades)."""
     def stats(x: pd.DataFrame, is_all: bool):
         t = x[x["ResultR"].notna()]
         wins, losses, bes = (t["Outcome"] == "Win").sum(), (t["Outcome"] == "Loss").sum(), (t["Outcome"] == "BE").sum()
@@ -93,7 +90,6 @@ def overall(d: pd.DataFrame, S: dict) -> pd.DataFrame:
             "Average trade score": x["Score"].mean(),
         }
     a = stats(d, True)
-    v = stats(d[d["Valid"] == "Yes"], False)
     notes = {
         "Break-evens": "Within the break-even band set in Settings",
         "Break-even rate": "Break-evens / total trades. Does not affect win rate",
@@ -102,22 +98,16 @@ def overall(d: pd.DataFrame, S: dict) -> pd.DataFrame:
         "Average intended RR": "From your Intended RR column",
         "Expectancy (avg R per trade)": "Break-evens count as 0R trades",
         "Profit factor": "Gross R won / gross R lost",
-        "Average trade score": "Out of 100, valid setups only",
+        "Average trade score": "Out of 100",
     }
-    out = pd.DataFrame({"Metric": list(a), "All trades": list(a.values()), "Valid setups only": list(v.values())})
+    out = pd.DataFrame({"Metric": list(a), "All trades": list(a.values())})
     out["Note"] = out["Metric"].map(notes).fillna("")
-    t = d[d["ResultR"].notna()]
-    extra = pd.DataFrame([
-        {"Metric": "Invalid trades (rule breaks)", "All trades": (d["Valid"] == "No").sum(), "Valid setups only": np.nan,
-         "Note": "No LRLR or no pool marked at the target"},
-        {"Metric": "R from invalid trades", "All trades": d.loc[d["Valid"] == "No", "ResultR"].sum(), "Valid setups only": np.nan, "Note": ""},
-    ])
-    return pd.concat([out, extra], ignore_index=True)
+    return out
 
 
 def breakdown(d: pd.DataFrame, key, labels) -> pd.DataFrame:
-    """Valid setups with a result, grouped. `key` is a column name or {label: column} for pool flags."""
-    v = d[(d["Valid"] == "Yes") & d["ResultR"].notna()]
+    """Trades with a result, grouped. `key` is a column name or {label: column} for pool flags."""
+    v = d[d["ResultR"].notna()]
     rows = []
     for lab in labels:
         if isinstance(key, dict):
@@ -145,7 +135,7 @@ def monthly(d: pd.DataFrame, first_month: pd.Timestamp, months: int = 24) -> pd.
                 "Avg win (R)": x.loc[x["Outcome"] == "Win", "ResultR"].mean(),
                 "Avg loss (R)": x.loc[x["Outcome"] == "Loss", "ResultR"].mean(),
                 "Profit factor": x.loc[x["Outcome"] == "Win", "ResultR"].sum() / abs(gl) if gl else np.nan,
-                "Avg score": x["Score"].mean(), "Invalid trades": (x["Valid"] == "No").sum()}
+                "Avg score": x["Score"].mean()}
     rows = [row("ALL TIME", t)]
     start = pd.Timestamp(first_month).replace(day=1)
     for i in range(months):
@@ -169,10 +159,14 @@ def history(d: pd.DataFrame) -> pd.DataFrame:
     t["Cumulative R"] = t["ResultR"].cumsum()
     wins = (t["Outcome"] == "Win").cumsum(); losses = (t["Outcome"] == "Loss").cumsum()
     t["Running win rate (excl. BE)"] = (wins / (wins + losses)).where(wins + losses > 0)
-    t["Running avg R"] = t["Cumulative R"] / np.arange(1, len(t) + 1)
+    n_ = np.arange(1, len(t) + 1)
+    t["Running avg R"] = t["Cumulative R"] / n_
+    t["Running BE rate"] = (t["Outcome"] == "BE").cumsum() / n_
+    t["Running loss rate"] = (t["Outcome"] == "Loss").cumsum() / n_
     t["Drawdown from peak (R)"] = t["Cumulative R"] - np.maximum(0, t["Cumulative R"].cummax())
     return t[["#", "Date", "Session", "Instrument", "Direction", "Grade", "Outcome", "ResultR",
-              "Cumulative R", "Running win rate (excl. BE)", "Running avg R", "Drawdown from peak (R)"]]
+              "Cumulative R", "Running win rate (excl. BE)", "Running BE rate", "Running avg R",
+              "Drawdown from peak (R)"]]
 
 
 # ---------------------------------------------------------------- trade review ("coach")
@@ -191,7 +185,7 @@ def coach(d: pd.DataFrame, n: int, S: dict) -> dict:
     stack = S["stack_bonus"]
     v_yes = str(r["VShape"]).strip().lower() == "yes"
     lrlr = str(r["LRLR"]).strip().lower() == "yes"
-    valid = r["Valid"] == "Yes"
+    scored = pd.notna(r["Score"])
     R, rr = r["ResultR"], r["IntendedRR"]
     outcome = r["Outcome"]
     be_moved = str(r["MovedBE"]).strip().lower() == "yes"
@@ -203,15 +197,15 @@ def coach(d: pd.DataFrame, n: int, S: dict) -> dict:
              ("V-shape entry", v_pts, w["vshape"])]
 
     right, wrong, tips = [], [], []
-    # --- rules / validity
+    # --- structure / liquidity (logged, never disqualifying)
     if lrlr:
-        right.append("Traded with good structure (LRLR present): the main rule for a valid setup.")
+        right.append("Traded with good structure (LRLR present).")
     else:
-        wrong.append("No LRLR. Trading without clean structure breaks your validity rule, so this trade is not gradable.")
+        tips.append("No LRLR on this one. It doesn't change the grade, but track whether trades without LRLR perform differently.")
     if P >= 1:
         right.append(f"Had {P} liquidity pool{'s' if P > 1 else ''} at the target ({', '.join(present)}).")
     else:
-        wrong.append("No liquidity pool marked at the target. Without a pool you have nothing to aim at, which makes the trade invalid.")
+        wrong.append("No liquidity pool marked at the target, so the liquidity part of the score is 0. Name what price was drawing to, if anything.")
     # --- scoring components
     if v_yes:
         right.append(f"V-shape entry: your most heavily weighted criterion ({w['vshape']:g} pts). Keep waiting for this.")
@@ -241,27 +235,21 @@ def coach(d: pd.DataFrame, n: int, S: dict) -> dict:
                 right.append(f"Captured {R:+.2f}R, close to the {rr:.2f}R you planned.")
             elif pd.notna(cap):
                 wrong.append(f"Banked {R:+.2f}R against a planned {rr:.2f}R ({cap:.0%} of the plan). Check whether the exit followed your plan or was early.")
-            if not valid:
-                wrong.append("This was a winner on an invalid setup. It's the riskiest kind, because it rewards breaking the rules.")
         elif outcome == "Loss":
-            if valid and (r["Score"] or 0) >= 70:
-                right.append("Stuck to the process: a valid, well-graded setup. A full loss here is within normal variance.")
-            elif valid:
+            if scored and r["Score"] >= 70:
+                right.append("Stuck to the process: a well-graded setup. A full loss here is within normal variance.")
+            elif scored:
                 wrong.append("Lower-graded setup that lost. Lower grades should be taken less often or skipped.")
             if not be_moved:
                 tips.append("Did not move to break-even. If price offered a clear swing in your favor first, review your BE rule.")
         else:  # BE
             if be_moved:
                 tips.append("Stopped out at break-even. Review the chart: did price reach the target afterwards? If it did, your BE placement may be too tight.")
-            if not valid:
-                right.append("Break-even on an invalid setup: you kept the damage small.")
         if be_moved and outcome == "Win":
             right.append("Moved to break-even and still captured the winner, so you managed risk without cutting the trade short.")
-    if not valid and pd.notna(R) and outcome == "Loss":
-        wrong.append("Loss on an invalid setup: a rule break, not a market loss. Count it as a discipline miss.")
 
     # --- what would raise the score
-    if valid:
+    if scored:
         gains = []
         if not v_yes:
             gains.append((w["vshape"], f"Waiting for a V-shape entry would have added about +{w['vshape']:g} points."))
@@ -281,8 +269,8 @@ def coach(d: pd.DataFrame, n: int, S: dict) -> dict:
             tips.append(t)
 
     # --- your own numbers for context (small samples flagged)
-    v = d[(d["Valid"] == "Yes") & d["ResultR"].notna()]
-    if valid and r["Grade"] in set(v["Grade"]):
+    v = d[d["ResultR"].notna()]
+    if scored and r["Grade"] in set(v["Grade"]):
         g = v[v["Grade"] == r["Grade"]]
         note = " (small sample)" if len(g) < 10 else ""
         tips.append(f"Your {r['Grade']} setups so far: {len(g)} trades, avg {g['ResultR'].mean():+.2f}R{note}.")
@@ -292,5 +280,5 @@ def coach(d: pd.DataFrame, n: int, S: dict) -> dict:
         tips.append(f"V-shape {'Yes' if v_yes else 'No'}: avg {a['ResultR'].mean():+.2f}R over {len(a)} trades; "
                     f"V-shape {other}: avg {b['ResultR'].mean():+.2f}R over {len(b)}. Small samples, so treat as a hint.")
 
-    return {"n": int(n), "valid": valid, "score": r["Score"], "grade": r["Grade"], "outcome": outcome, "R": R,
+    return {"n": int(n), "scored": scored, "score": r["Score"], "grade": r["Grade"], "outcome": outcome, "R": R,
             "parts": parts, "right": right, "wrong": wrong, "tips": tips}
