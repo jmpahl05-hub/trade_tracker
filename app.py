@@ -22,6 +22,17 @@ def computed(kind):
     return core.compute(raw, S), S, raw
 
 
+def flash(res, prefix=""):
+    """Remember a save result so it is still on screen after the page reruns."""
+    st.session_state["flash"] = (res.level, prefix + res.msg)
+
+
+def show_flash():
+    f = st.session_state.pop("flash", None)
+    if f:
+        {"ok": st.success, "warn": st.warning, "error": st.error}[f[0]](f[1])
+
+
 def grades_desc(S):
     return [g[1] for g in sorted(S["grades"], reverse=True)]
 
@@ -342,14 +353,17 @@ def add_form(kind, S, raw):
         notes = st.text_area("Notes", height=70)
         shots = st.file_uploader("Screenshots", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
         if st.form_submit_button("Add trade", type="primary"):
-            names = [storage.save_screenshot(kind, f.name, f.getvalue()) for f in shots]
+            names, shot_err = storage.save_screenshots(kind, [(f.name, f.getvalue()) for f in shots])
             new = pd.DataFrame([{
                 "Date": date, "Session": session, "Instrument": inst, "Direction": direction,
                 "RejTF": tf, "RejType": rtype, "LRLR": lrlr, "DataHL": data_hl, "EqualHL": eq,
                 "RelEqHL": rel, "UntappedFVG": unt, "UntappedTF": unt_tf if unt == "Yes" else "",
                 "VShape": vshape, "IntendedRR": rr, "MovedBE": be, "BETime": betime, "ResultR": res,
                 "Screenshot": ";".join(names), "Notes": notes}])
-            st.success("Trade added. " + storage.save_log(kind, pd.concat([raw, new], ignore_index=True)))
+            res = storage.save_log(kind, pd.concat([raw, new], ignore_index=True))
+            if shot_err and res.level == "ok":
+                res = storage.Result("error", f"Trade saved but a screenshot failed to back up to GitHub ({shot_err}).")
+            flash(res, "Trade added. " if res.level == "ok" else "")
             st.rerun()
 
 
@@ -381,10 +395,13 @@ def log_editor(kind, d, S, raw):
     }
     edited = st.data_editor(show_df, column_config=cfg, num_rows="dynamic", hide_index=True,
                             use_container_width=True, key=f"editor_{kind}", height=380)
+    same = edited[INPUT_COLS].fillna("").astype(str).equals(show_df[INPUT_COLS].fillna("").astype(str))
+    if not same:
+        st.warning("⚠️ You have unsaved changes. They are lost if the page reloads. Click **Save changes**.")
     if st.button("💾 Save changes", type="primary", key=f"save_{kind}"):
         out = edited[INPUT_COLS].copy()
         out["Screenshot"] = out["Screenshot"].fillna("")
-        st.success(storage.save_log(kind, out))
+        flash(storage.save_log(kind, out))
         st.rerun()
 
     ui.section("Attach screenshots to a trade")
@@ -397,9 +414,12 @@ def log_editor(kind, d, S, raw):
     ups = st.file_uploader("Add screenshot(s)", type=["png", "jpg", "jpeg"],
                            accept_multiple_files=True, key=f"up_{kind}_{n}")
     if ups and st.button("Attach", key=f"attach_{kind}"):
-        names = [storage.save_screenshot(kind, f.name, f.getvalue()) for f in ups]
+        names, shot_err = storage.save_screenshots(kind, [(f.name, f.getvalue()) for f in ups])
         raw.loc[n - 1, "Screenshot"] = ";".join(files + names)
-        st.success(storage.save_log(kind, raw))
+        res = storage.save_log(kind, raw)
+        if shot_err and res.level == "ok":
+            res = storage.Result("error", f"Saved, but a screenshot failed to back up to GitHub ({shot_err}).")
+        flash(res)
         st.rerun()
 
 
@@ -408,6 +428,9 @@ def log_page(kind):
     c1, c2, c3 = st.columns([3, 2, 2])
     with c1:
         ui.section("Trade log · live" if kind == "live" else "Backtest log")
+    c2.download_button("⬇️ Download backup", data=storage.make_backup_zip(), mime="application/zip",
+                       file_name=f"ifvg_backup_{dt.date.today():%Y-%m-%d}.zip", key=f"bk_{kind}",
+                       help="A zip of all your trades, backtests, settings and screenshots.")
     edit = c3.toggle("✏️ Edit mode", key=f"edit_{kind}", help="Edit cells, add or delete rows, attach screenshots.")
     if edit:
         log_editor(kind, d, S, raw)
@@ -430,8 +453,43 @@ def log_page(kind):
 
 
 # ------------------------------------------------------------------ settings
+def cloud_save_panel():
+    ui.section("Cloud save & backup")
+    if storage.github_enabled():
+        c = storage._gh()
+        st.markdown(f"✅ **Cloud save is ON** · repo `{c['repo']}` · branch `{storage._branch(c)}`"
+                    + (" · ⚠️ **unsynced changes**" if storage.unsynced() else ""))
+    else:
+        st.markdown("⚠️ **Cloud save is OFF.** Anything you enter is lost when the app restarts. "
+                    "Add a `[github]` section to this app's Secrets (see the steps below), then reboot.")
+    b1, b2, b3 = st.columns(3)
+    if b1.button("🔍 Test connection", use_container_width=True):
+        for ok, text in storage.check_connection():
+            (st.success if ok else st.error)(text)
+    if b2.button("☁️ Push everything to GitHub", use_container_width=True, disabled=not storage.github_enabled()):
+        res = storage.push_all()
+        (st.success if res.level == "ok" else st.error)(res.msg)
+    b3.download_button("⬇️ Download backup", data=storage.make_backup_zip(), mime="application/zip",
+                       file_name=f"ifvg_backup_{dt.date.today():%Y-%m-%d}.zip", use_container_width=True)
+    with st.expander("Restore from a backup zip"):
+        up = st.file_uploader("Backup zip", type=["zip"], key="restore_zip")
+        if up and st.button("Restore this backup", type="primary"):
+            flash(storage.restore_backup(up.getvalue()))
+            st.rerun()
+    with st.expander("How to turn on cloud save"):
+        st.markdown(
+            "1. GitHub → Settings → Developer settings → Fine-grained token. Limit it to this repo, **Contents: Read and write**.\n"
+            "2. Streamlit Cloud → your app → Settings → Secrets, paste:\n"
+            "```\n[github]\ntoken  = \"github_pat_...\"\nrepo   = \"your-user/your-repo\"\n"
+            "branch = \"journal-data\"\nfolder = \"data\"\n```\n"
+            "3. Reboot the app, come back here and press **Test connection**.\n\n"
+            "Using a separate branch (`journal-data`) means saving never redeploys the app. "
+            "It's created automatically the first time you save.")
+
+
 def settings_page():
     S = storage.load_settings()
+    cloud_save_panel()
     ui.section("Grading key & settings · changing a value re-scores every trade")
     c = st.columns(4)
     S["weights"]["rejection"] = c[0].number_input("Rejection area pts", value=float(S["weights"]["rejection"]))
@@ -476,7 +534,7 @@ def settings_page():
             "- Untapped FVG timeframe is logged but doesn't change the score.\n"
             "- Break-even = final result within ± the band.")
     if st.button("💾 Save settings", type="primary"):
-        st.success(storage.save_settings(S))
+        flash(storage.save_settings(S))
         st.rerun()
 
 
@@ -491,5 +549,14 @@ pages = [
     st.Page(settings_page, title="Settings", icon="⚙️", url_path="settings"),
 ]
 nav = st.navigation(pages, position="top")
+pull_problem = storage.sync_down()          # load the latest saved data from GitHub (at most once a minute)
+show_flash()
+if pull_problem:
+    st.error(pull_problem.msg)
+elif not storage.github_enabled():
+    st.warning("⚠️ **Cloud save is OFF.** Trades you enter now will be lost when this app restarts. "
+               "Open **Settings → Cloud save & backup** to turn it on, or download a backup after each session.")
+elif storage.unsynced():
+    st.error("⚠️ Some changes haven't been backed up to GitHub. Open **Settings** and press **Push everything to GitHub**.")
 nav.run()
-st.caption(f'Sync: {"✅ GitHub" if storage.github_enabled() else "⚠️ local disk only"}')
+st.caption("Cloud save: " + ("✅ on" if storage.github_enabled() and not storage.unsynced() else "⚠️ not backed up"))
