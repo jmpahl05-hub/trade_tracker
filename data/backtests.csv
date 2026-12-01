@@ -2,3 +2,4 @@ Date,Session,Instrument,Direction,RejTF,RejType,LRLR,DataHL,EqualHL,RelEqHL,Unta
 2026-06-09,NY AM,NQ,Short,Daily,FVG rejection,Yes,Yes,No,No,No,,Yes,1.77,Yes,,0.0,backtest_4_1.png,"Backtest. Daily FVG delivery, 1m IFVG, AMD + LRLR, target data low. BE at swing low; result BE."
 2026-10-20,NY AM,NQ,Long,4H,FVG rejection,Yes,No,Yes,No,No,,Yes,1.66,No,,-1.0,backtest_20261201190244684453_Screenshot_2026-12-01_140103.png,
 2026-10-20,NY AM,NQ,Long,4H,FVG rejection,Yes,No,Yes,No,No,,Yes,1.89,Yes,at unfilled 5m,1.89,backtest_20261201190551862980_Screenshot_2026-12-01_140400.png,this was a re entry from the previous loss after price re manipulated the 4 hour gap and had a strong reaction out of it with good targets and structure to target
+2026-10-21,NY AM,NQ,Long,1H,FVG rejection,No,Yes,Yes,No,No,,Yes,1.71,No,,-1.0,backtest_20261201191154805487_Screenshot_2026-12-01_141055.png,
