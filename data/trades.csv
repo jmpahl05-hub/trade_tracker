@@ -19,4 +19,4 @@ Date,Session,Instrument,Direction,RejTF,RejType,LRLR,DataHL,EqualHL,RelEqHL,Unta
 2026-12-03,Asia,MNQ,Short,1H,FVG rejection,No,No,Yes,No,No,,Yes,2.0,No,,2.0,live_20261204031231832078_Screenshot_2026-12-03_221100.png,should of been a break even trade but this was very discretionary 
 2026-12-07,NY AM,NQ,Long,Daily,FVG rejection,No,Yes,No,No,No,,Yes,1.6,Yes,swing high,1.6,live_20261207145015346485_Screenshot_2026-12-07_094740.png,solid trade went break even pretty fast because i knew if we stalled we prolly werent going to the data high
 2026-12-07,Asia,MNQ,Long,15m,FVG rejection,No,Yes,No,No,No,,No,1.72,No,,-1.72,live_20261208013659675475_Screenshot_2026-12-07_203539.png,terrible trade
-2026-12-08,NY AM,NQ,Long,5m,FVG rejection,Yes,No,No,No,No,,Yes,2.0,Yes,swing high,0.0,live_20261209211016666358_Screenshot_2026-12-08_093543.png,
+2026-12-08,NY AM,MNQ,Long,4H,FVG rejection,Yes,Yes,No,No,No,,Yes,2.0,Yes,swing high,0.0,live_20261209211016666358_Screenshot_2026-12-08_093543.png,went break even early because i was scared then price ran to my tp
