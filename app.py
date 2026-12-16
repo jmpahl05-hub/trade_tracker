@@ -45,9 +45,78 @@ def breakdown_table(t, label):
     ui.table([label, "Trades", "Wins", "Win rate", "Avg R", "Total R", "BE"], rows)
 
 
+PERIODS = ["All time", "1 year", "6 months", "3 months", "Month"]
+PERIOD_MONTHS = {"1 year": 12, "6 months": 6, "3 months": 3}
+
+
+def period_picker(kind, d):
+    """Choose the stretch of trades to look at. Returns (label, trades in that stretch, first month, number of months)."""
+    key = f"period_{kind}"
+    if hasattr(st, "segmented_control"):
+        per = st.segmented_control("Period", PERIODS, default="All time", key=key, label_visibility="collapsed")
+    else:
+        per = st.radio("Period", PERIODS, horizontal=True, key=key, label_visibility="collapsed")
+    per = per or "All time"
+    t = d[d["Date"].notna()]
+    first = t["Date"].min().replace(day=1)
+    last_trade = t["Date"].max().replace(day=1)
+    today = pd.Timestamp.today().normalize().replace(day=1)
+    if per == "All time":
+        n = (max(last_trade, today).year - first.year) * 12 + max(last_trade, today).month - first.month + 1
+        return "All time", d, first, n
+    if per == "Month":
+        months = []
+        m = last_trade
+        while m >= first:
+            months.append(m)
+            m = m - pd.DateOffset(months=1)
+        pick = st.selectbox("Month", months, format_func=lambda x: x.strftime("%B %Y"), key=f"month_{kind}",
+                            label_visibility="collapsed")
+        end = pick + pd.DateOffset(months=1)
+        return pick.strftime("%B %Y"), d[(d["Date"] >= pick) & (d["Date"] < end)], pick, 1
+    n = PERIOD_MONTHS[per]
+    anchor = max(last_trade, today)
+    start = anchor - pd.DateOffset(months=n - 1)
+    end = anchor + pd.DateOffset(months=1)
+    label = f"Last {n} months" if n < 12 else "Last 12 months"
+    return f"{label} · {start.strftime('%b %Y')} – {anchor.strftime('%b %Y')}", d[(d["Date"] >= start) & (d["Date"] < end)], start, n
+
+
 def dashboard(kind):
-    d, S, _ = computed(kind)
-    dashboard_body(d, S)
+    d, S, raw = computed(kind)
+    if d["ResultR"].notna().sum() == 0:
+        st.info("No completed trades yet. Add one on the log page.")
+        return
+    title, sub, first, n = period_picker(kind, d)
+    done = int(sub["ResultR"].notna().sum())
+    tot = sub["ResultR"].sum()
+    st.markdown(f'<div class="mhead" style="border-top:0;margin-top:.4rem;padding-top:0">{ui.esc(title)} '
+                f'<span>{done} trade{"s" if done != 1 else ""}' + ("" if not done else f" · {tot:+.2f}R") + '</span></div>',
+                unsafe_allow_html=True)
+    dashboard_body(sub, S, local_x=(title != "All time"))
+    if done == 0:
+        return
+    if n > 1:      # month-by-month split of the chosen stretch
+        m = core.monthly(sub, first, months=n)
+        m = m[(m["Month"] == "ALL TIME") | (m["Trades"] > 0)].copy()
+        m["Month"] = m["Month"].replace({"ALL TIME": "PERIOD TOTAL"})
+        left, right = st.columns([8, 4], gap="medium")
+        with left:
+            ui.section("Month by month")
+            rows = []
+            for _, r in m.iterrows():
+                rows.append(([ui.esc(r["Month"]), f'{int(r["Trades"])}', f'{int(r["Wins"])}', f'{int(r["Losses"])}',
+                              f'{int(r["Break-evens"])}', ui.pct(r["Win rate (excl. BE)"]),
+                              ui.num(r["BE rate"] * 100, "{:.0f}%") if pd.notna(r["BE rate"]) else ui.num(None),
+                              ui.signed(r["Total R"]), ui.signed(r["Avg R per trade"]), ui.num(r["Profit factor"]),
+                              ui.num(r["Avg score"], "{:.1f}")], "tot" if r["Month"] == "PERIOD TOTAL" else ""))
+            ui.table(["Month", "Trades", "W", "L", "BE", "Win rate", "BE rate", "Total R", "Avg R", "PF", "Score"], rows)
+        with right:
+            ui.section("Total R by month")
+            ui.bar_chart(m[m["Month"] != "PERIOD TOTAL"], "Month", "Total R", height=260)
+    if kind == "live":
+        ui.section(f"Trades · {title}")
+        log_view(sub, raw, selected=None, chart_link="log")
 
 
 def dashboard_body(d, S, local_x=False):
@@ -110,59 +179,6 @@ def dashboard_body(d, S, local_x=False):
 
 
 # ------------------------------------------------------------------ monthly / history
-def monthly_page():
-    d, S, raw = computed("live")
-    t = d[d["ResultR"].notna()]
-    if t.empty:
-        st.info("No completed trades yet.")
-        return
-    first = t["Date"].min().replace(day=1)
-    last = max(t["Date"].max(), pd.Timestamp.today()).replace(day=1)
-    n = (last.year - first.year) * 12 + last.month - first.month + 1
-    m = core.monthly(d, first, months=n)
-    m = m[(m["Month"] == "ALL TIME") | (m["Trades"] > 0)].copy()
-    m["key"] = [("all" if x == "ALL TIME" else pd.to_datetime(x, format="%b %Y").strftime("%Y-%m")) for x in m["Month"]]
-
-    keys = list(m["key"])
-    sel = st.query_params.get("month")
-    if sel not in keys:
-        sel = keys[-1]          # most recent month with trades
-
-    left, right = st.columns([8, 4], gap="medium")
-    with left:
-        ui.section("Monthly stats · live trades only · click a month to open its dashboard")
-        rows = []
-        for _, r in m.iterrows():
-            link = f'<a class="mlink" href="?month={r["key"]}" target="_self">{ui.esc(r["Month"])}</a>'
-            cls = ("tot " if r["Month"] == "ALL TIME" else "") + ("sel" if r["key"] == sel else "")
-            rows.append(([link, f'{int(r["Trades"])}', f'{int(r["Wins"])}', f'{int(r["Losses"])}',
-                          f'{int(r["Break-evens"])}', ui.pct(r["Win rate (excl. BE)"]),
-                          ui.num(r["BE rate"] * 100, "{:.0f}%") if pd.notna(r["BE rate"]) else ui.num(None),
-                          ui.signed(r["Total R"]), ui.signed(r["Avg R per trade"]), ui.num(r["Profit factor"]),
-                          ui.num(r["Avg score"], "{:.1f}"), ui.signed(r["Cumulative R"])], cls.strip()))
-        ui.table(["Month", "Trades", "W", "L", "BE", "Win rate", "BE rate", "Total R", "Avg R", "PF", "Score", "Cum R"], rows)
-        st.caption("Win rate leaves break-evens out. Backtests are never included.")
-    with right:
-        ui.section("Total R by month")
-        mm = m[m["Month"] != "ALL TIME"]
-        ui.bar_chart(mm, "Month", "Total R", height=260)
-
-    # ---- trade log for the selected month
-    row = m[m["key"] == sel].iloc[0]
-    if sel == "all":
-        sub = d
-    else:
-        start = pd.Timestamp(sel + "-01")
-        sub = d[(d["Date"] >= start) & (d["Date"] < start + pd.DateOffset(months=1))]
-    title = "All trades" if sel == "all" else row["Month"]
-    tot = row["Total R"]
-    st.caption(f"{title} · {len(sub)} trade{'s' if len(sub) != 1 else ''}" + ("" if pd.isna(tot) else f" · {tot:+.2f}R"))
-    st.markdown(f'<div class="mhead">📅 {ui.esc(title)} <span>dashboard</span></div>', unsafe_allow_html=True)
-    dashboard_body(sub, S, local_x=(sel != "all"))
-    ui.section(f"Trades · {title}")
-    log_view(sub, raw, selected=None, chart_link="log")
-
-
 def history_page():
     d, S, _ = computed("live")
     h = core.history(d)
@@ -542,7 +558,6 @@ def settings_page():
 pages = [
     st.Page(lambda: dashboard("live"), title="Dashboard", icon="📊", url_path="dashboard", default=True),
     st.Page(lambda: log_page("live"), title="Trade Log", icon="📒", url_path="trade-log"),
-    st.Page(monthly_page, title="Monthly", icon="🗓️", url_path="monthly"),
     st.Page(history_page, title="History", icon="📈", url_path="history"),
     st.Page(lambda: dashboard("backtest"), title="Backtest", icon="🧪", url_path="backtest"),
     st.Page(lambda: log_page("backtest"), title="Backtest Log", icon="📓", url_path="backtest-log"),
