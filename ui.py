@@ -11,7 +11,15 @@ CSS = """
 <style>
 #MainMenu, footer, [data-testid="stSidebar"], [data-testid="collapsedControl"],
 [data-testid="stSidebarCollapsedControl"] {display:none !important;}
-.block-container {padding:4.2rem 1.2rem 1rem 1.2rem; max-width:1500px;}
+.block-container {padding:5.6rem 1.2rem 1rem 1.2rem; max-width:1500px;}
+/* top ribbon (the bar with the page links, running up to Share) */
+header[data-testid="stHeader"], [data-testid="stHeader"] {height:4.4rem !important; min-height:4.4rem !important;
+  background:#0f172a !important; border-bottom:1px solid #1f2a44;}
+[data-testid="stHeader"] a, [data-testid="stHeader"] button, [data-testid="stTopNavLink"],
+[data-testid="stHeader"] [data-testid="stNavigation"] * {font-size:1.12rem !important; font-weight:600;}
+[data-testid="stHeader"] a, [data-testid="stTopNavLink"] {padding-top:.7rem !important; padding-bottom:.7rem !important;
+  padding-left:1rem !important; padding-right:1rem !important;}
+[data-testid="stHeader"] svg {width:1.25rem; height:1.25rem;}
 h1,h2,h3 {letter-spacing:.2px;}
 .brand {font-weight:700; font-size:1.15rem; color:#e2e8f0; white-space:nowrap; padding-top:.35rem;}
 .brand span {color:#3b82f6;}
@@ -26,7 +34,7 @@ h1,h2,h3 {letter-spacing:.2px;}
 .kpi .s {font-size:.68rem; color:#8b9bb4;}
 /* tables */
 .tw {overflow-x:auto; border:1px solid #1f2a44; border-radius:10px; background:#101828;}
-.tw.scroll {max-height:430px; overflow-y:auto;}
+.tw.scroll {max-height:calc(100vh - 190px); min-height:430px; overflow-y:auto;}
 table.t {width:100%; border-collapse:collapse; font-size:.8rem; white-space:nowrap;}
 table.t th {position:sticky; top:0; background:#182238; color:#8b9bb4; font-weight:600; font-size:.68rem;
   text-transform:uppercase; letter-spacing:.6px; padding:.4rem .6rem; text-align:right; border-bottom:1px solid #1f2a44;}
@@ -67,7 +75,8 @@ a.shot {color:#60a5fa; text-decoration:none; font-weight:600; margin-right:.4rem
 a.shot:hover {text-decoration:underline;}
 @media (max-width: 900px) {
   .kpis {grid-template-columns:repeat(3,1fr);}
-  .block-container {padding:4rem .6rem 1rem .6rem;}
+  .block-container {padding:5.4rem .6rem 1rem .6rem;}
+  [data-testid="stHeader"] a, [data-testid="stTopNavLink"] {font-size:1rem !important; padding-left:.6rem !important; padding-right:.6rem !important;}
   .kpi .v {font-size:1.2rem;}
   table.t {font-size:.74rem;}
 }
