@@ -47,8 +47,13 @@ def breakdown_table(t, label):
 
 def dashboard(kind):
     d, S, _ = computed(kind)
+    dashboard_body(d, S)
+
+
+def dashboard_body(d, S, local_x=False):
+    """The dashboard for any set of trades (all trades, or one month). local_x: number the chart by trade-of-the-month."""
     if d["ResultR"].notna().sum() == 0:
-        st.info("No completed trades yet. Add one on the log page.")
+        st.info("No completed trades here yet. Add one on the log page.")
         return
     o = core.overall(d, S).set_index("Metric")
     A = lambda m: o.loc[m, "All trades"]
@@ -81,9 +86,13 @@ def dashboard(kind):
             rows.append((cells, "tot" if m in ("Win rate", "Break-even rate") else ""))
         ui.table(["Metric", "All trades"], rows)
     with right:
-        h = core.history(d)
+        h = core.history(d).reset_index(drop=True)
+        h["n"] = np.arange(1, len(h) + 1)
         ui.section("Win rate & break-even rate · running")
-        ui.rate_chart(h, height=250)
+        if local_x:
+            ui.rate_chart(h, height=250, xcol="n", xtitle="Trade of the month (hover for trade #)")
+        else:
+            ui.rate_chart(h, height=250)
         ui.section("Total R by grade")
         g = core.breakdown(d, "Grade", grades_desc(S))
         ui.bar_chart(g, "Group", "Total R", height=120)
@@ -121,7 +130,7 @@ def monthly_page():
 
     left, right = st.columns([8, 4], gap="medium")
     with left:
-        ui.section("Monthly stats · live trades only · click a month to see its trades")
+        ui.section("Monthly stats · live trades only · click a month to open its dashboard")
         rows = []
         for _, r in m.iterrows():
             link = f'<a class="mlink" href="?month={r["key"]}" target="_self">{ui.esc(r["Month"])}</a>'
@@ -147,23 +156,11 @@ def monthly_page():
         sub = d[(d["Date"] >= start) & (d["Date"] < start + pd.DateOffset(months=1))]
     title = "All trades" if sel == "all" else row["Month"]
     tot = row["Total R"]
-    ui.section(f"Trade log · {title} · {len(sub)} trade{'s' if len(sub) != 1 else ''}"
-               + ("" if pd.isna(tot) else f" · {tot:+.2f}R"))
-    lc, rc = st.columns([7, 5], gap="medium")
-    with lc:
-        log_view(sub, raw, selected=None, chart_link="log")
-    with rc:
-        ui.section(f"Win rate & break-even rate · {title}")
-        hm = core.history(sub)
-        if hm.empty:
-            st.info("No completed trades in this month yet.")
-        else:
-            hm = hm.reset_index(drop=True)
-            hm["n"] = np.arange(1, len(hm) + 1)
-            if sel == "all":
-                ui.rate_chart(hm, height=300, xcol="#", xtitle="Trade #")
-            else:
-                ui.rate_chart(hm, height=300, xcol="n", xtitle="Trade of the month (hover for trade #)")
+    st.caption(f"{title} · {len(sub)} trade{'s' if len(sub) != 1 else ''}" + ("" if pd.isna(tot) else f" · {tot:+.2f}R"))
+    st.markdown(f'<div class="mhead">📅 {ui.esc(title)} <span>dashboard</span></div>', unsafe_allow_html=True)
+    dashboard_body(sub, S, local_x=(sel != "all"))
+    ui.section(f"Trades · {title}")
+    log_view(sub, raw, selected=None, chart_link="log")
 
 
 def history_page():
@@ -296,6 +293,7 @@ def ai_review(d, raw, n, card, files):
 def review_panel(kind, d, raw, S, sel):
     ui.section(f"Trade review · #{sel}")
     card = core.coach(d, sel, S)
+    ui.notes_box(raw.iloc[sel - 1]["Notes"])
     ui.review(card)
     files = shot_files(raw.iloc[sel - 1]["Screenshot"])
     cfg = st.secrets.get("anthropic")
@@ -322,7 +320,7 @@ def log_view(d, raw, selected=None, chart_link="here"):
                      ui.esc(r["RejTF"]), "✓" if str(r["VShape"]) == "Yes" else '<span class="mut">–</span>',
                      f'{int(r["Pools"])}', ui.num(r["Score"], "{:.0f}"), ui.grade_pill(r["Grade"]),
                      ui.outcome_pill(r["Outcome"]), ui.signed(r["ResultR"]), shot_badge(raw.loc[i, "Screenshot"], int(r["#"]), chart_link),
-                     f'<span title="{ui.esc(notes)}">{ui.esc(notes[:70])}{"…" if len(notes) > 70 else ""}</span>'], "sel" if selected == int(r["#"]) else ""))
+                     f'<div class="note">{ui.note_html(notes)}</div>'], "sel" if selected == int(r["#"]) else ""))
     ui.table(["#", "Date", "Inst", "Dir", "Session", "TF", "V", "Pools", "Score", "Grade", "Result", "R", "Chart", "Notes"],
              rows, scroll=True, left=("Date", "Inst", "Dir", "Session", "TF", "Notes"))
 
@@ -459,6 +457,8 @@ def cloud_save_panel():
         c = storage._gh()
         st.markdown(f"✅ **Cloud save is ON** · repo `{c['repo']}` · branch `{storage._branch(c)}`"
                     + (" · ⚠️ **unsynced changes**" if storage.unsynced() else ""))
+    elif storage.config_problem():
+        st.error("Cloud save is OFF because of a mistake in Secrets: " + storage.config_problem())
     else:
         st.markdown("⚠️ **Cloud save is OFF.** Anything you enter is lost when the app restarts. "
                     "Add a `[github]` section to this app's Secrets (see the steps below), then reboot.")
@@ -553,6 +553,9 @@ pull_problem = storage.sync_down()          # load the latest saved data from Gi
 show_flash()
 if pull_problem:
     st.error(pull_problem.msg)
+elif storage.config_problem():
+    st.error("⚠️ **Cloud save is OFF because of a mistake in Secrets.** " + storage.config_problem() +
+             " Fix it in Streamlit Cloud → your app → Settings → Secrets.")
 elif not storage.github_enabled():
     st.warning("⚠️ **Cloud save is OFF.** Trades you enter now will be lost when this app restarts. "
                "Open **Settings → Cloud save & backup** to turn it on, or download a backup after each session.")

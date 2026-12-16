@@ -35,7 +35,12 @@ table.t th:first-child, table.t td:first-child {text-align:left;}
 table.t tr:hover td {background:#16203a;}
 table.t tr.tot td {font-weight:700; background:#142036;}
 table.t td.l, table.t th.l {text-align:left;}
-table.t td.notes {max-width:260px; overflow:hidden; text-overflow:ellipsis; color:#8b9bb4;}
+.note {white-space:normal; min-width:300px; max-width:540px; line-height:1.4; color:#cbd5e5; text-align:left; padding:.1rem 0;}
+.nbox {background:#101828; border:1px solid #1f2a44; border-radius:10px; padding:.5rem .8rem; margin-bottom:.5rem;
+  font-size:.82rem; line-height:1.45; color:#cbd5e5;}
+.nbox .nt {font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.8px; color:#8b9bb4; margin-bottom:.2rem;}
+.mhead {font-size:1.25rem; font-weight:700; margin:1.2rem 0 .2rem 0; padding-top:.8rem; border-top:1px solid #1f2a44;}
+.mhead span {color:#8b9bb4; font-weight:500; font-size:.95rem;}
 .pos {color:#22c55e; font-weight:600;} .neg {color:#ef4444; font-weight:600;} .neu {color:#f59e0b; font-weight:600;}
 .mut {color:#8b9bb4;}
 .pill {display:inline-block; padding:.05rem .5rem; border-radius:999px; font-size:.72rem; font-weight:700;}
@@ -232,3 +237,14 @@ def rate_chart(h, height=280, xcol="#", xtitle=None):
         x=xenc, y=yenc, color=nolegend, text=alt.Text("value:Q", format=".0%"))
     chart = alt.layer(ref, line, pts, win_lab, be_lab).properties(height=height)
     st.altair_chart(chart, use_container_width=True)
+
+
+def note_html(text):
+    """Escape a note for use inside an HTML block, keeping line breaks (blank lines would break the block)."""
+    t = esc(str(text or "").strip())
+    return t.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
+def notes_box(text):
+    if str(text or "").strip():
+        st.markdown(f'<div class="nbox"><div class="nt">📝 Your notes</div>{note_html(text)}</div>', unsafe_allow_html=True)
